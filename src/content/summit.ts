@@ -285,8 +285,10 @@ export const SUMMIT_CONTENT: SummitPageContent = {
       "The School Impact Summit 2026: 28 November 2026, Islamabad. Objectives, who should attend, speakers, past highlights and testimonials. Register online in minutes.",
   },
   hero: {
-    desktopImage: "/Submit/Hero.png",
-    mobileImage: "/Submit/Mobile%20devices%20hero%20section.png",
+    desktopImage:
+      "https://res.cloudinary.com/nrujj7vy/image/upload/v1795957505/tlc_cms_media/bduegrbgej3sw97uchbg.jpg",
+    mobileImage:
+      "https://res.cloudinary.com/nrujj7vy/image/upload/v1795957515/tlc_cms_media/uuq6yhvfoprhdgfa2r6d.jpg",
     imageAlt: "The School Impact Summit 2026 - Educational Leadership Conference",
     registerCtaLabel: "Register Now",
     registerCtaHref: "/apply?activity=school-impact-summit-2026#apply-form",

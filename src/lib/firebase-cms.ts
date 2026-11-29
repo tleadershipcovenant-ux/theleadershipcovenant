@@ -138,12 +138,11 @@ export function getDefaultCmsContent(key: CmsPageKey): Record<string, unknown> {
   }
 }
 
-// In-memory cache for ultra-fast serverless hits with 5-second burst caching
-let memoryCmsCache: Record<string, CmsPageRecord> | null = null;
+// In-memory cache for ultra-fast serverless hits
+let memoryCmsCache: Record<string, CmsPageRecord> = {};
 const memoryCmsCacheExpiry: Record<string, number> = {};
 
 function buildSeedCmsMap(): Record<string, CmsPageRecord> {
-  const now = new Date().toISOString();
   const map: Record<string, CmsPageRecord> = {};
   for (const key of ALL_CMS_KEYS) {
     map[key] = {
@@ -151,7 +150,7 @@ function buildSeedCmsMap(): Record<string, CmsPageRecord> {
       title: CMS_PAGE_TITLES[key],
       content: getDefaultCmsContent(key),
       updated_by: "system-seed",
-      updated_at: now,
+      updated_at: "1970-01-01T00:00:00.000Z",
     };
   }
   return map;
@@ -191,13 +190,24 @@ async function writeLocalCmsCache(data: Record<string, CmsPageRecord>): Promise<
   }
 }
 
+function getRecordTimestamp(rec: CmsPageRecord | null | undefined): number {
+  if (!rec?.content) return -1;
+  if (
+    rec.updated_by === "system-seed" ||
+    rec.updated_by === "system-code-fallback"
+  ) {
+    return 0;
+  }
+  return Date.parse(rec.updated_at || "") || 1;
+}
+
 function pickNewerRecord(
   a: CmsPageRecord | null | undefined,
   b: CmsPageRecord | null | undefined
 ): CmsPageRecord | null {
   if (a?.content && b?.content) {
-    const timeA = Date.parse(a.updated_at || "") || 0;
-    const timeB = Date.parse(b.updated_at || "") || 0;
+    const timeA = getRecordTimestamp(a);
+    const timeB = getRecordTimestamp(b);
     return timeB > timeA ? b : a;
   }
   if (a?.content) return a;
@@ -211,8 +221,12 @@ function pickNewerRecord(
  * so a newer local save is never overwritten by a stale remote document on reload.
  */
 export async function getCmsPage(key: CmsPageKey): Promise<CmsPageRecord> {
-  // 0. Super-fast in-memory cache if hit within freshness window
-  if (memoryCmsCache?.[key] && (memoryCmsCacheExpiry[key] ?? 0) > Date.now()) {
+  // 0. Super-fast in-memory cache if hit within freshness window (only for real saved records)
+  if (
+    memoryCmsCache[key] &&
+    getRecordTimestamp(memoryCmsCache[key]) > 0 &&
+    (memoryCmsCacheExpiry[key] ?? 0) > Date.now()
+  ) {
     return memoryCmsCache[key];
   }
 
@@ -228,11 +242,10 @@ export async function getCmsPage(key: CmsPageKey): Promise<CmsPageRecord> {
 
   const localCache = await readLocalCmsCache();
   const localDoc = localCache?.[key] || null;
-  const memDoc = memoryCmsCache?.[key] || null;
+  const memDoc = memoryCmsCache[key] || null;
 
   const best = pickNewerRecord(pickNewerRecord(firestoreDoc, localDoc), memDoc);
   if (best) {
-    if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
     memoryCmsCache[key] = best;
     memoryCmsCacheExpiry[key] = Date.now() + 10000;
     return best;
@@ -244,7 +257,7 @@ export async function getCmsPage(key: CmsPageKey): Promise<CmsPageRecord> {
     title: CMS_PAGE_TITLES[key],
     content: getDefaultCmsContent(key),
     updated_by: "system-code-fallback",
-    updated_at: new Date().toISOString(),
+    updated_at: "1970-01-01T00:00:00.000Z",
   };
 }
 
@@ -269,18 +282,15 @@ export async function getAllCmsPages(): Promise<Record<CmsPageKey, CmsPageRecord
   const localCache = await readLocalCmsCache();
   if (localCache) {
     for (const key of ALL_CMS_KEYS) {
-      if (localCache[key]?.content) {
-        result[key] = localCache[key];
-      }
+      const newer = pickNewerRecord(result[key], localCache[key]);
+      if (newer) result[key] = newer;
     }
   }
 
   // 2. Read in-memory cache and keep if newer
-  if (memoryCmsCache) {
-    for (const key of ALL_CMS_KEYS) {
-      const newer = pickNewerRecord(result[key], memoryCmsCache[key]);
-      if (newer) result[key] = newer;
-    }
+  for (const key of ALL_CMS_KEYS) {
+    const newer = pickNewerRecord(result[key], memoryCmsCache[key]);
+    if (newer) result[key] = newer;
   }
 
   // 3. Query Google Cloud Firestore batch load via REST and keep whichever is newer
@@ -293,7 +303,6 @@ export async function getAllCmsPages(): Promise<Record<CmsPageKey, CmsPageRecord
           const newer = pickNewerRecord(result[key], row);
           if (newer) {
             result[key] = newer;
-            if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
             memoryCmsCache[key] = newer;
           }
         }

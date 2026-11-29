@@ -71,13 +71,20 @@ const AUDIENCE_ICON_OPTIONS = [
   { value: "compass", label: "Compass / Navigation", icon: Compass },
 ] as const;
 
-export default function SummitCmsEditor() {
-  const [content, setContent] = useState<SummitPageContent>(SUMMIT_CONTENT);
-  const [visible, setVisible] = useState(true);
+export default function SummitCmsEditor({
+  initialContent,
+  initialVisible = true,
+}: {
+  initialContent?: SummitPageContent;
+  initialVisible?: boolean;
+} = {}) {
+  const startContent = initialContent || SUMMIT_CONTENT;
+  const [content, setContent] = useState<SummitPageContent>(startContent);
+  const [visible, setVisible] = useState(initialVisible);
   const [original, setOriginal] = useState(
-    JSON.stringify({ ...SUMMIT_CONTENT, _visible: true })
+    JSON.stringify({ ...startContent, _visible: initialVisible })
   );
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialContent);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [activeTab, setActiveTab] = useState<
@@ -148,17 +155,21 @@ export default function SummitCmsEditor() {
 
   // Load from /api/admin/cms (cache-busted)
   const loadPage = useCallback(async () => {
-    setLoading(true);
+    if (!initialContent) {
+      setLoading(true);
+    }
     try {
       const res = await fetch(`/api/admin/cms?_t=${Date.now()}`, {
         cache: "no-store",
       });
       if (!res.ok) {
-        setContent(SUMMIT_CONTENT);
-        contentRef.current = SUMMIT_CONTENT;
-        setVisible(true);
-        visibleRef.current = true;
-        setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
+        if (!initialContent) {
+          setContent(SUMMIT_CONTENT);
+          contentRef.current = SUMMIT_CONTENT;
+          setVisible(true);
+          visibleRef.current = true;
+          setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
+        }
         return;
       }
       const json = await res.json();
@@ -173,15 +184,17 @@ export default function SummitCmsEditor() {
       setOriginal(JSON.stringify({ ...normalized, _visible: isVisible }));
     } catch (err) {
       console.error("[Summit CMS Load Error]", err);
-      setContent(SUMMIT_CONTENT);
-      contentRef.current = SUMMIT_CONTENT;
-      setVisible(true);
-      visibleRef.current = true;
-      setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
+      if (!initialContent) {
+        setContent(SUMMIT_CONTENT);
+        contentRef.current = SUMMIT_CONTENT;
+        setVisible(true);
+        visibleRef.current = true;
+        setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
+      }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initialContent]);
 
   useEffect(() => {
     loadPage();
