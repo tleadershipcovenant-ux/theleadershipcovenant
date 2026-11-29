@@ -156,15 +156,29 @@ export function invalidateCmsClientCache(pageKey?: CmsPageKey): void {
  */
 export function useCmsContent<T extends Record<string, unknown>>(
   pageKey: CmsPageKey,
-  defaultContent: T
+  defaultContent: T,
+  hasServerInitialContent = false
 ): { content: T; isLive: boolean } {
-  // Initialize from client memory cache if available, otherwise defaultContent
+  // Initialize from server-rendered live content or client memory cache if available
   const cached = clientCmsCache.get(pageKey) as CacheEntry<T> | undefined;
 
-  const [state, setState] = useState<{ content: T; isLive: boolean }>(() => ({
-    content: cached ? cached.content : defaultContent,
-    isLive: cached ? cached.isLive : false,
-  }));
+  const [state, setState] = useState<{ content: T; isLive: boolean }>(() => {
+    if (hasServerInitialContent) {
+      clientCmsCache.set(pageKey, {
+        content: defaultContent,
+        isLive: true,
+        timestamp: Date.now(),
+      });
+      return {
+        content: defaultContent,
+        isLive: true,
+      };
+    }
+    return {
+      content: cached ? cached.content : defaultContent,
+      isLive: cached ? cached.isLive : false,
+    };
+  });
 
   const isMountedRef = useRef(true);
 
@@ -252,11 +266,12 @@ export function useApplyPageContent(): ApplyPageContent {
   return useMemo(() => normalizeApplyCms(content), [content]);
 }
 
-export function useSummitPageContent(): SummitPageContent {
-  const { content } = useCmsContent(
-    "summit",
-    SUMMIT_CONTENT as unknown as Record<string, unknown>
-  );
+export function useSummitPageContent(
+  initialServerContent?: SummitPageContent
+): SummitPageContent {
+  const seed = (initialServerContent ||
+    SUMMIT_CONTENT) as unknown as Record<string, unknown>;
+  const { content } = useCmsContent("summit", seed, Boolean(initialServerContent));
   return useMemo(() => normalizeSummitCms(content), [content]);
 }
 

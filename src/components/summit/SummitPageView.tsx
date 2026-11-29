@@ -4,11 +4,16 @@ import React from "react";
 import Link from "next/link";
 import { MdArrowForward, MdKeyboardArrowDown } from "react-icons/md";
 import { useSummitPageContent } from "@/lib/cms-client";
+import type { SummitPageContent } from "@/content/summit";
 import SummitObjectivesAndAudience from "@/components/summit/SummitObjectivesAndAudience";
 import SummitInteractiveSections from "@/components/summit/SummitInteractiveSections";
 
-export default function SummitPageView() {
-  const content = useSummitPageContent();
+export default function SummitPageView({
+  initialContent,
+}: {
+  initialContent?: SummitPageContent;
+} = {}) {
+  const content = useSummitPageContent(initialContent);
   const hero = content.hero;
 
   const rawDesktop = (hero.desktopImage || "").trim();

@@ -4,6 +4,11 @@ import type { Metadata } from "next";
 import SummitPageView from "@/components/summit/SummitPageView";
 import { SITE_URL } from "@/config/site";
 import { SummitStructuredData } from "@/components/seo/StructuredData";
+import { getCmsPage } from "@/lib/firebase-cms";
+import { normalizeSummitCms } from "@/content/summit";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: "The School Impact Summit 2026 - The Leadership Covenant",
@@ -46,12 +51,34 @@ export const metadata: Metadata = {
   },
 };
 
-export default function EventPage() {
-  ReactDOM.preload("/Submit/Hero.webp", {
+export default async function EventPage() {
+  const cmsRecord = await getCmsPage("summit");
+  const initialContent = normalizeSummitCms(cmsRecord?.content);
+
+  const rawDesktop = (initialContent.hero.desktopImage || "").trim();
+  const rawMobile = (initialContent.hero.mobileImage || "").trim();
+
+  const isDefaultDesktop =
+    !rawDesktop ||
+    rawDesktop === "/Submit/Hero.png" ||
+    rawDesktop === "/Submit/Hero.webp";
+  const isDefaultMobile =
+    !rawMobile ||
+    rawMobile === "/Submit/Mobile%20devices%20hero%20section.png" ||
+    rawMobile === "/Submit/Mobile devices hero section.png" ||
+    rawMobile === "/Submit/Mobile%20devices%20hero%20section.webp" ||
+    rawMobile === "/Submit/Mobile devices hero section.webp";
+
+  const preloadDesktop = isDefaultDesktop ? "/Submit/Hero.webp" : rawDesktop;
+  const preloadMobile = isDefaultMobile
+    ? "/Submit/Mobile%20devices%20hero%20section.webp"
+    : rawMobile;
+
+  ReactDOM.preload(preloadDesktop, {
     as: "image",
     fetchPriority: "high",
   });
-  ReactDOM.preload("/Submit/Mobile%20devices%20hero%20section.webp", {
+  ReactDOM.preload(preloadMobile, {
     as: "image",
     fetchPriority: "high",
   });
@@ -59,7 +86,7 @@ export default function EventPage() {
   return (
     <>
       <SummitStructuredData />
-      <SummitPageView />
+      <SummitPageView initialContent={initialContent} />
     </>
   );
 }
