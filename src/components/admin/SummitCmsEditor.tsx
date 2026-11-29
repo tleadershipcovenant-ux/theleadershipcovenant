@@ -47,6 +47,7 @@ import {
   type SummitObjectiveItem,
   type SummitAudienceRole,
 } from "@/content/summit";
+import { invalidateCmsClientCache } from "@/lib/cms-client";
 import { cmsInputClass } from "@/components/admin/cms-fields";
 
 function extractYouTubeId(urlOrId: string): string {
@@ -129,20 +130,34 @@ export default function SummitCmsEditor() {
   const uploadCallbackRef = useRef<((url: string | null) => void) | null>(null);
   const [isUploading, setIsUploading] = useState(false);
 
+  // Refs to always hold latest content & visibility for instant auto-save after image upload
+  const contentRef = useRef<SummitPageContent>(content);
+  const visibleRef = useRef<boolean>(visible);
+  useEffect(() => {
+    contentRef.current = content;
+  }, [content]);
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+
   // Unsaved Changes Tracker
   const hasUnsavedChanges = useMemo(
     () => JSON.stringify({ ...content, _visible: visible }) !== original,
     [content, visible, original]
   );
 
-  // Load from /api/admin/cms
+  // Load from /api/admin/cms (cache-busted)
   const loadPage = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/admin/cms", { cache: "no-store" });
+      const res = await fetch(`/api/admin/cms?_t=${Date.now()}`, {
+        cache: "no-store",
+      });
       if (!res.ok) {
         setContent(SUMMIT_CONTENT);
+        contentRef.current = SUMMIT_CONTENT;
         setVisible(true);
+        visibleRef.current = true;
         setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
         return;
       }
@@ -152,12 +167,16 @@ export default function SummitCmsEditor() {
       const normalized = normalizeSummitCms(raw);
       const isVisible = raw._visible !== false;
       setContent(normalized);
+      contentRef.current = normalized;
       setVisible(isVisible);
+      visibleRef.current = isVisible;
       setOriginal(JSON.stringify({ ...normalized, _visible: isVisible }));
     } catch (err) {
       console.error("[Summit CMS Load Error]", err);
       setContent(SUMMIT_CONTENT);
+      contentRef.current = SUMMIT_CONTENT;
       setVisible(true);
+      visibleRef.current = true;
       setOriginal(JSON.stringify({ ...SUMMIT_CONTENT, _visible: true }));
     } finally {
       setLoading(false);
@@ -168,35 +187,53 @@ export default function SummitCmsEditor() {
     loadPage();
   }, [loadPage]);
 
+  // Core persistence helper used by both manual Publish and instant Image Upload Auto-Save
+  const persistSummitContent = useCallback(
+    async (
+      nextContent: SummitPageContent,
+      nextVisible: boolean,
+      customSuccessText?: string
+    ) => {
+      setSaving(true);
+      try {
+        const payload = { ...nextContent, _visible: nextVisible };
+        const res = await fetch("/api/admin/cms", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ page_key: "summit", content: payload }),
+        });
+        const json = await res.json();
+        if (!res.ok || !json.ok) {
+          throw new Error(
+            json.error || "Failed to persist to Firebase Firestore."
+          );
+        }
+        setOriginal(JSON.stringify(payload));
+        invalidateCmsClientCache("summit");
+        setFeedback({
+          type: "success",
+          text:
+            customSuccessText ||
+            "Event page content published successfully! The public /event page is live with your updates.",
+        });
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          text:
+            err instanceof Error ? err.message : "Failed to publish changes.",
+        });
+      } finally {
+        setSaving(false);
+      }
+    },
+    []
+  );
+
   // Save changes to Firebase Firestore via /api/admin/cms
   const handleSave = useCallback(async () => {
-    setSaving(true);
     setFeedback(null);
-    try {
-      const payload = { ...content, _visible: visible };
-      const res = await fetch("/api/admin/cms", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ page_key: "summit", content: payload }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        throw new Error(json.error || "Failed to persist to Firebase Firestore.");
-      }
-      setOriginal(JSON.stringify(payload));
-      setFeedback({
-        type: "success",
-        text: "Summit content published successfully! The public /summit page is live with your updates.",
-      });
-    } catch (err) {
-      setFeedback({
-        type: "error",
-        text: err instanceof Error ? err.message : "Failed to publish changes.",
-      });
-    } finally {
-      setSaving(false);
-    }
-  }, [content, visible]);
+    await persistSummitContent(contentRef.current, visibleRef.current);
+  }, [persistSummitContent]);
 
   // Keyboard shortcut Ctrl+S
   useEffect(() => {
@@ -249,6 +286,58 @@ export default function SummitCmsEditor() {
     }
   };
 
+  // Browser-side high-quality image optimizer for large banners (> 1.5 MB)
+  // Ensures fast uploads and guarantees Firestore 1 MB document compatibility even in offline/fallback mode
+  const optimizeImageFileIfNeeded = async (file: File): Promise<File> => {
+    if (file.size <= 1.5 * 1024 * 1024) return file;
+    return new Promise((resolve) => {
+      try {
+        const img = new Image();
+        const objectUrl = URL.createObjectURL(file);
+        img.onload = () => {
+          URL.revokeObjectURL(objectUrl);
+          const maxDim = 2400;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(file);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => {
+              if (!blob) {
+                resolve(file);
+                return;
+              }
+              const baseName = file.name.replace(/\.[^.]+$/, "");
+              resolve(
+                new File([blob], `${baseName}.webp`, { type: "image/webp" })
+              );
+            },
+            "image/webp",
+            0.88
+          );
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(objectUrl);
+          resolve(file);
+        };
+        img.src = objectUrl;
+      } catch {
+        resolve(file);
+      }
+    });
+  };
+
   // Image Upload Trigger
   const triggerImageUpload = (onUploaded: (url: string) => void) => {
     uploadCallbackRef.current = (url) => {
@@ -260,13 +349,14 @@ export default function SummitCmsEditor() {
   const handleFileInputChange = async (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0];
-    if (!file) {
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) {
       uploadCallbackRef.current?.(null);
       return;
     }
     setIsUploading(true);
     try {
+      const file = await optimizeImageFileIfNeeded(rawFile);
       const fd = new FormData();
       fd.append("file", file);
       fd.append("purpose", "cms");
@@ -274,10 +364,6 @@ export default function SummitCmsEditor() {
       const json = await res.json();
       if (res.ok && json.url) {
         uploadCallbackRef.current?.(json.url);
-        setFeedback({
-          type: "success",
-          text: "Image uploaded successfully to Cloudinary.",
-        });
       } else {
         uploadCallbackRef.current?.(null);
         setFeedback({
@@ -356,17 +442,20 @@ export default function SummitCmsEditor() {
       nextList.splice(targetPos, 0, readySpeaker);
     }
 
-    setContent((prev) => ({
-      ...prev,
-      speakers: { ...prev.speakers, items: nextList },
-    }));
+    const nextContent: SummitPageContent = {
+      ...contentRef.current,
+      speakers: { ...contentRef.current.speakers, items: nextList },
+    };
+    contentRef.current = nextContent;
+    setContent(nextContent);
     setEditingSpeakerIndex(null);
     setIsAddingSpeaker(false);
     setSpeakerModalData(null);
-    setFeedback({
-      type: "success",
-      text: `Speaker "${readySpeaker.name}" saved at Card Position #${speakerModalPosition + 1}. Click "Publish Changes" (Ctrl+S) to save.`,
-    });
+    persistSummitContent(
+      nextContent,
+      visibleRef.current,
+      `Speaker "${readySpeaker.name}" saved and published at Card Position #${speakerModalPosition + 1}.`
+    );
   };
 
   const handleMoveSpeaker = (index: number, dir: -1 | 1) => {
@@ -578,17 +667,23 @@ export default function SummitCmsEditor() {
       nextList.splice(targetPos, 0, readyMember);
     }
 
-    setContent((prev) => ({
-      ...prev,
-      panelDiscussion: { ...prev.panelDiscussion, items: nextList },
-    }));
+    const nextContent: SummitPageContent = {
+      ...contentRef.current,
+      panelDiscussion: {
+        ...contentRef.current.panelDiscussion,
+        items: nextList,
+      },
+    };
+    contentRef.current = nextContent;
+    setContent(nextContent);
     setEditingPanelIndex(null);
     setIsAddingPanel(false);
     setPanelModalData(null);
-    setFeedback({
-      type: "success",
-      text: `Panel member "${readyMember.name}" saved at Card Position #${panelModalPosition + 1}. Click "Publish (Ctrl+S)" to persist.`,
-    });
+    persistSummitContent(
+      nextContent,
+      visibleRef.current,
+      `Panel member "${readyMember.name}" saved and published at Card Position #${panelModalPosition + 1}.`
+    );
   };
 
   const handleMovePanelMember = (index: number, dir: -1 | 1) => {
@@ -682,17 +777,23 @@ export default function SummitCmsEditor() {
       nextList[editingSchoolIndex] = readySchool;
     }
 
-    setContent((prev) => ({
-      ...prev,
-      participatingSchools: { ...prev.participatingSchools, items: nextList },
-    }));
+    const nextContent: SummitPageContent = {
+      ...contentRef.current,
+      participatingSchools: {
+        ...contentRef.current.participatingSchools,
+        items: nextList,
+      },
+    };
+    contentRef.current = nextContent;
+    setContent(nextContent);
     setEditingSchoolIndex(null);
     setIsAddingSchool(false);
     setSchoolModalData(null);
-    setFeedback({
-      type: "success",
-      text: `School "${readySchool.name}" saved. Click "Publish (Ctrl+S)" to persist.`,
-    });
+    persistSummitContent(
+      nextContent,
+      visibleRef.current,
+      `School "${readySchool.name}" saved and published.`
+    );
   };
 
   const handleMoveSchool = (index: number, dir: -1 | 1) => {
@@ -994,24 +1095,65 @@ export default function SummitCmsEditor() {
                 </div>
               </div>
 
-              {/* Live Preview Card */}
-              <div className="mb-8 rounded-2xl overflow-hidden bg-[#001B33] border border-[#001B33] shadow-md relative">
-                <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
-                <div className="relative aspect-[16/6] min-h-[220px] flex items-center justify-center bg-black/30 overflow-hidden">
-                  <img
-                    src={content.hero.desktopImage || "/Submit/Hero.png"}
-                    alt={content.hero.imageAlt}
-                    className="w-full h-full object-contain object-center"
-                  />
-                  {/* Floating CTA Preview */}
-                  <div className="absolute bottom-4 right-4 z-20">
-                    <span className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white font-extrabold text-xs uppercase tracking-wider shadow-lg inline-flex items-center gap-1.5">
-                      <span>{content.hero.registerCtaLabel || "Register Now"}</span>
-                      <MdArrowForward className="text-sm" />
+              {/* Dual Live Preview Cards: Desktop Hero (Left) + Mobile Hero (Right) */}
+              <div className="mb-8 grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                {/* Desktop Banner Live Preview */}
+                <div className="lg:col-span-8 rounded-2xl overflow-hidden bg-[#001B33] border border-[#001B33] shadow-md flex flex-col justify-between">
+                  <div className="px-4 py-2 bg-[#001B33] border-b border-white/10 flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[#FFC400]">
+                      Desktop Hero Live Preview (≥ 640px)
+                    </span>
+                    <span className="text-[10px] font-mono text-white/60 truncate max-w-[260px]">
+                      {content.hero.desktopImage || "/Submit/Hero.png"}
                     </span>
                   </div>
+                  <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
+                  <div className="relative aspect-[16/7] min-h-[220px] flex items-center justify-center bg-black/30 overflow-hidden flex-1">
+                    <img
+                      key={content.hero.desktopImage || "/Submit/Hero.png"}
+                      src={content.hero.desktopImage || "/Submit/Hero.png"}
+                      alt={content.hero.imageAlt}
+                      className="w-full h-full object-contain object-center"
+                    />
+                    {/* Floating CTA Preview */}
+                    <div className="absolute bottom-4 right-4 z-20">
+                      <span className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white font-extrabold text-xs uppercase tracking-wider shadow-lg inline-flex items-center gap-1.5">
+                        <span>{content.hero.registerCtaLabel || "Register Now"}</span>
+                        <MdArrowForward className="text-sm" />
+                      </span>
+                    </div>
+                  </div>
+                  <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
                 </div>
-                <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
+
+                {/* Mobile Banner Live Preview */}
+                <div className="lg:col-span-4 rounded-2xl overflow-hidden bg-[#001B33] border border-[#001B33] shadow-md flex flex-col justify-between">
+                  <div className="px-4 py-2 bg-[#001B33] border-b border-white/10 flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-widest text-[#FF7900]">
+                      Mobile Hero Live Preview (&lt; 640px)
+                    </span>
+                    <span className="text-[10px] font-mono text-white/60 truncate max-w-[140px]">
+                      {content.hero.mobileImage ||
+                        "/Submit/Mobile%20devices%20hero%20section.png"}
+                    </span>
+                  </div>
+                  <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
+                  <div className="relative min-h-[220px] flex items-center justify-center bg-black/30 overflow-hidden flex-1 p-2">
+                    <img
+                      key={
+                        content.hero.mobileImage ||
+                        "/Submit/Mobile%20devices%20hero%20section.png"
+                      }
+                      src={
+                        content.hero.mobileImage ||
+                        "/Submit/Mobile%20devices%20hero%20section.png"
+                      }
+                      alt={`${content.hero.imageAlt} (Mobile)`}
+                      className="max-h-[240px] w-auto object-contain object-center rounded-lg"
+                    />
+                  </div>
+                  <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400]" />
+                </div>
               </div>
 
               {/* Hero Form Controls */}
@@ -1026,32 +1168,47 @@ export default function SummitCmsEditor() {
                       className={cmsInputClass}
                       value={content.hero.desktopImage}
                       placeholder="/Submit/Hero.png"
-                      onChange={(e) =>
-                        setContent((prev) => ({
-                          ...prev,
-                          hero: { ...prev.hero, desktopImage: e.target.value },
-                        }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setContent((prev) => {
+                          const next = {
+                            ...prev,
+                            hero: { ...prev.hero, desktopImage: val },
+                          };
+                          contentRef.current = next;
+                          return next;
+                        });
+                      }}
                     />
                     <button
                       type="button"
-                      disabled={isUploading}
+                      disabled={isUploading || saving}
                       onClick={() =>
                         triggerImageUpload((url) => {
-                          setContent((prev) => ({
-                            ...prev,
-                            hero: { ...prev.hero, desktopImage: url },
-                          }));
+                          const next: SummitPageContent = {
+                            ...contentRef.current,
+                            hero: {
+                              ...contentRef.current.hero,
+                              desktopImage: url,
+                            },
+                          };
+                          contentRef.current = next;
+                          setContent(next);
+                          persistSummitContent(
+                            next,
+                            visibleRef.current,
+                            "Desktop Hero Banner uploaded and published! Reloading will keep your new desktop image."
+                          );
                         })
                       }
-                      className="px-3.5 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload</span>
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Used on tablets and desktops (≥640px). Default: <code>/Submit/Hero.png</code>
+                    Used on tablets and desktops (≥640px). Auto-saves immediately on upload, or click Publish after editing URL.
                   </p>
                 </div>
 
@@ -1065,32 +1222,47 @@ export default function SummitCmsEditor() {
                       className={cmsInputClass}
                       value={content.hero.mobileImage}
                       placeholder="/Submit/Mobile%20devices%20hero%20section.png"
-                      onChange={(e) =>
-                        setContent((prev) => ({
-                          ...prev,
-                          hero: { ...prev.hero, mobileImage: e.target.value },
-                        }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setContent((prev) => {
+                          const next = {
+                            ...prev,
+                            hero: { ...prev.hero, mobileImage: val },
+                          };
+                          contentRef.current = next;
+                          return next;
+                        });
+                      }}
                     />
                     <button
                       type="button"
-                      disabled={isUploading}
+                      disabled={isUploading || saving}
                       onClick={() =>
                         triggerImageUpload((url) => {
-                          setContent((prev) => ({
-                            ...prev,
-                            hero: { ...prev.hero, mobileImage: url },
-                          }));
+                          const next: SummitPageContent = {
+                            ...contentRef.current,
+                            hero: {
+                              ...contentRef.current.hero,
+                              mobileImage: url,
+                            },
+                          };
+                          contentRef.current = next;
+                          setContent(next);
+                          persistSummitContent(
+                            next,
+                            visibleRef.current,
+                            "Mobile Hero Banner uploaded and published! Reloading will keep your new mobile image."
+                          );
                         })
                       }
-                      className="px-3.5 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0"
+                      className="px-3.5 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload</span>
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Used on mobile devices (&lt;640px).
+                    Used on mobile devices (&lt;640px). Auto-saves immediately on upload, or click Publish after editing URL.
                   </p>
                 </div>
 

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { authenticateAdminRequest } from "@/lib/admin-auth";
 import { uploadImageAsset } from "@/lib/cloudinary";
 
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // 2 MB strict limit as requested
+const MAX_SCREENSHOT_BYTES = 2 * 1024 * 1024; // 2 MB limit for payment screenshots
+const MAX_CMS_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB limit for high-res CMS hero banners & media
 const ALLOWED_MIME_TYPES = [
   "image/jpeg",
   "image/png",
@@ -80,12 +81,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (fileEntry.size > MAX_UPLOAD_BYTES) {
+    const maxBytes =
+      purpose === "cms" ? MAX_CMS_UPLOAD_BYTES : MAX_SCREENSHOT_BYTES;
+    if (fileEntry.size > maxBytes) {
       return NextResponse.json(
         {
           ok: false,
           error:
-            "Screenshot exceeds the 2 MB size limit. Our built-in compressor will optimize your file automatically.",
+            purpose === "cms"
+              ? "Image exceeds the 15 MB size limit. Please choose an image under 15 MB."
+              : "Screenshot exceeds the 2 MB size limit. Our built-in compressor will optimize your file automatically.",
         },
         { status: 400 }
       );

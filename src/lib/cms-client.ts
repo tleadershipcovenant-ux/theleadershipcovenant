@@ -130,9 +130,19 @@ export function invalidateCmsClientCache(pageKey?: CmsPageKey): void {
   if (pageKey) {
     clientCmsCache.delete(pageKey);
     inFlightRequests.delete(pageKey);
+    fetchCmsShared(pageKey);
   } else {
     clientCmsCache.clear();
     inFlightRequests.clear();
+  }
+  if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+    try {
+      const bc = new BroadcastChannel("tlc_cms_live_sync");
+      bc.postMessage({ type: "cms_updated", pageKey: pageKey || null, ts: Date.now() });
+      bc.close();
+    } catch {
+      // Ignore BroadcastChannel errors
+    }
   }
 }
 
@@ -184,9 +194,34 @@ export function useCmsContent<T extends Record<string, unknown>>(
       });
     }
 
+    let bc: BroadcastChannel | null = null;
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      try {
+        bc = new BroadcastChannel("tlc_cms_live_sync");
+        bc.onmessage = (ev) => {
+          if (!ev?.data?.pageKey || ev.data.pageKey === pageKey) {
+            clientCmsCache.delete(pageKey);
+            inFlightRequests.delete(pageKey);
+            fetchCmsShared<T>(pageKey).then((result) => {
+              if (result && isMountedRef.current) {
+                setState(result);
+              }
+            });
+          }
+        };
+      } catch {
+        // Ignore
+      }
+    }
+
     return () => {
       isMountedRef.current = false;
       unsubscribe();
+      try {
+        bc?.close();
+      } catch {
+        // Ignore
+      }
     };
   }, [pageKey]);
 

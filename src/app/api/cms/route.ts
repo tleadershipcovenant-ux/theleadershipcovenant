@@ -7,10 +7,12 @@ import {
   type CmsPageKey,
 } from "@/lib/firebase-cms";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
   const keyParam = req.nextUrl.searchParams.get("key") as CmsPageKey | null;
   const cacheHeaders = {
-    "Cache-Control": "public, max-age=5, s-maxage=30, stale-while-revalidate=60",
+    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
   };
 
   try {

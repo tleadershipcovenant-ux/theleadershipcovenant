@@ -191,43 +191,51 @@ async function writeLocalCmsCache(data: Record<string, CmsPageRecord>): Promise<
   }
 }
 
+function pickNewerRecord(
+  a: CmsPageRecord | null | undefined,
+  b: CmsPageRecord | null | undefined
+): CmsPageRecord | null {
+  if (a?.content && b?.content) {
+    const timeA = Date.parse(a.updated_at || "") || 0;
+    const timeB = Date.parse(b.updated_at || "") || 0;
+    return timeB > timeA ? b : a;
+  }
+  if (a?.content) return a;
+  if (b?.content) return b;
+  return null;
+}
+
 /**
  * Fetch a single CMS page by key.
- * Tier 1: Firebase Cloud Firestore
- * Tier 2: In-Memory Cache
- * Tier 3: Local JSON disk cache
- * Tier 4: Built-in code defaults
+ * Compares Firestore, In-Memory Cache, and Local JSON disk cache by `updated_at`
+ * so a newer local save is never overwritten by a stale remote document on reload.
  */
 export async function getCmsPage(key: CmsPageKey): Promise<CmsPageRecord> {
-  // 0. Super-fast in-memory cache if hit within 30 seconds
+  // 0. Super-fast in-memory cache if hit within freshness window
   if (memoryCmsCache?.[key] && (memoryCmsCacheExpiry[key] ?? 0) > Date.now()) {
     return memoryCmsCache[key];
   }
 
-  // 1. Primary: Google Cloud Firestore Edge REST
+  let firestoreDoc: CmsPageRecord | null = null;
   try {
     const doc = await getFirestoreDocument<CmsPageRecord>("cms_pages", key);
     if (doc?.content) {
-      if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
-      memoryCmsCache[key] = doc;
-      memoryCmsCacheExpiry[key] = Date.now() + 30000;
-      return doc;
+      firestoreDoc = doc;
     }
   } catch (err) {
     console.warn(`[Firestore CMS] Fetch failed for ${key}, falling back:`, err);
   }
 
-  // 2. In-memory cache fallback
-  if (memoryCmsCache?.[key]) {
-    return memoryCmsCache[key];
-  }
-
-  // 3. Local offline JSON fallback
   const localCache = await readLocalCmsCache();
-  if (localCache?.[key]) {
+  const localDoc = localCache?.[key] || null;
+  const memDoc = memoryCmsCache?.[key] || null;
+
+  const best = pickNewerRecord(pickNewerRecord(firestoreDoc, localDoc), memDoc);
+  if (best) {
     if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
-    memoryCmsCache[key] = localCache[key];
-    return localCache[key];
+    memoryCmsCache[key] = best;
+    memoryCmsCacheExpiry[key] = Date.now() + 10000;
+    return best;
   }
 
   // 4. Default code fallback
@@ -242,6 +250,8 @@ export async function getCmsPage(key: CmsPageKey): Promise<CmsPageRecord> {
 
 /**
  * Fetch all CMS pages at once (used by Admin CMS Dashboard).
+ * Merges Firestore documents with Local JSON Cache & In-Memory Cache by `updated_at`,
+ * guaranteeing that reloading the CMS always returns the most recent saved content.
  */
 export async function getAllCmsPages(): Promise<Record<CmsPageKey, CmsPageRecord>> {
   const result = {} as Record<CmsPageKey, CmsPageRecord>;
@@ -251,35 +261,46 @@ export async function getAllCmsPages(): Promise<Record<CmsPageKey, CmsPageRecord
       title: CMS_PAGE_TITLES[key],
       content: getDefaultCmsContent(key),
       updated_by: "system-code-fallback",
-      updated_at: new Date().toISOString(),
+      updated_at: "1970-01-01T00:00:00.000Z",
     };
   }
 
-  // 1. Primary: Google Cloud Firestore batch load via REST
+  // 1. Read local DB cache first
+  const localCache = await readLocalCmsCache();
+  if (localCache) {
+    for (const key of ALL_CMS_KEYS) {
+      if (localCache[key]?.content) {
+        result[key] = localCache[key];
+      }
+    }
+  }
+
+  // 2. Read in-memory cache and keep if newer
+  if (memoryCmsCache) {
+    for (const key of ALL_CMS_KEYS) {
+      const newer = pickNewerRecord(result[key], memoryCmsCache[key]);
+      if (newer) result[key] = newer;
+    }
+  }
+
+  // 3. Query Google Cloud Firestore batch load via REST and keep whichever is newer
   try {
     const docs = await listFirestoreDocuments<CmsPageRecord>("cms_pages");
     if (docs && docs.length > 0) {
       for (const row of docs) {
         if (row.page_key && ALL_CMS_KEYS.includes(row.page_key as CmsPageKey)) {
-          result[row.page_key as CmsPageKey] = row;
-          if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
-          memoryCmsCache[row.page_key] = row;
+          const key = row.page_key as CmsPageKey;
+          const newer = pickNewerRecord(result[key], row);
+          if (newer) {
+            result[key] = newer;
+            if (!memoryCmsCache) memoryCmsCache = buildSeedCmsMap();
+            memoryCmsCache[key] = newer;
+          }
         }
       }
-      return result;
     }
   } catch (err) {
     console.warn("[Firestore CMS] Batch load failed, falling back:", err);
-  }
-
-  // 2. Fallback to local DB cache
-  const localCache = await readLocalCmsCache();
-  if (localCache) {
-    for (const key of ALL_CMS_KEYS) {
-      if (localCache[key]) {
-        result[key] = localCache[key];
-      }
-    }
   }
 
   return result;

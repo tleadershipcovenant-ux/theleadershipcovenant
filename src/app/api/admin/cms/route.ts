@@ -14,14 +14,26 @@ import {
   testSupabaseConnection,
 } from "@/lib/supabase-store";
 
+export const dynamic = "force-dynamic";
+
+const NO_STORE_HEADERS = {
+  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+};
+
 export async function GET(req: NextRequest) {
   const session = await authenticateAdminRequest(req);
   if (!session) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    return NextResponse.json(
+      { ok: false, error: "Unauthorized" },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
   }
 
   const pages = await getAllCmsPages();
-  return NextResponse.json({ ok: true, pages });
+  return NextResponse.json(
+    { ok: true, pages },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function PUT(req: NextRequest) {
