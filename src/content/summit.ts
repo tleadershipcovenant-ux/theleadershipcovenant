@@ -55,12 +55,138 @@ export interface SummitSpeakersContent {
   items: SummitSpeaker[];
 }
 
+export type PanelFrameColor =
+  | "navy"
+  | "orange"
+  | "emerald"
+  | "blue"
+  | "rose"
+  | "purple"
+  | "gold";
+
+export interface PanelFrameColorStyle {
+  id: PanelFrameColor;
+  label: string;
+  swatch: string;
+  border: string;
+  pill: string;
+  line: string;
+  accentBar: string;
+  badge: string;
+  ringHover: string;
+  portraitBorder: string;
+}
+
+export const PANEL_FRAME_COLOR_OPTIONS: PanelFrameColorStyle[] = [
+  {
+    id: "navy",
+    label: "Navy Blue",
+    swatch: "#102E4D",
+    border: "border-[#102E4D]/30",
+    pill: "bg-[#102E4D] text-[#FFC400]",
+    line: "bg-[#102E4D]",
+    accentBar: "from-[#102E4D] via-[#001B33] to-[#FFC400]",
+    badge: "bg-[#102E4D]/10 text-[#102E4D] border-[#102E4D]/25",
+    ringHover: "hover:border-[#102E4D]",
+    portraitBorder: "border-[#102E4D]/25 group-hover:border-[#102E4D]",
+  },
+  {
+    id: "orange",
+    label: "Brand Orange",
+    swatch: "#FF7900",
+    border: "border-[#FF7900]/35",
+    pill: "bg-[#FF7900] text-white",
+    line: "bg-[#FF7900]",
+    accentBar: "from-[#FF7900] via-[#E56D00] to-[#FFC400]",
+    badge: "bg-[#FF7900]/12 text-[#FF7900] border-[#FF7900]/30",
+    ringHover: "hover:border-[#FF7900]",
+    portraitBorder: "border-[#FF7900]/25 group-hover:border-[#FF7900]",
+  },
+  {
+    id: "emerald",
+    label: "Emerald Green",
+    swatch: "#059669",
+    border: "border-[#059669]/35",
+    pill: "bg-[#059669] text-white",
+    line: "bg-[#059669]",
+    accentBar: "from-[#059669] via-[#10B981] to-[#34D399]",
+    badge: "bg-[#059669]/12 text-[#047857] border-[#059669]/30",
+    ringHover: "hover:border-[#059669]",
+    portraitBorder: "border-[#059669]/25 group-hover:border-[#059669]",
+  },
+  {
+    id: "blue",
+    label: "Royal Blue",
+    swatch: "#2563EB",
+    border: "border-[#2563EB]/35",
+    pill: "bg-[#2563EB] text-white",
+    line: "bg-[#2563EB]",
+    accentBar: "from-[#2563EB] via-[#1D4ED8] to-[#60A5FA]",
+    badge: "bg-[#2563EB]/12 text-[#1D4ED8] border-[#2563EB]/30",
+    ringHover: "hover:border-[#2563EB]",
+    portraitBorder: "border-[#2563EB]/25 group-hover:border-[#2563EB]",
+  },
+  {
+    id: "rose",
+    label: "Crimson Rose",
+    swatch: "#E11D48",
+    border: "border-[#E11D48]/35",
+    pill: "bg-[#E11D48] text-white",
+    line: "bg-[#E11D48]",
+    accentBar: "from-[#E11D48] via-[#BE123C] to-[#FB7185]",
+    badge: "bg-[#E11D48]/12 text-[#BE123C] border-[#E11D48]/30",
+    ringHover: "hover:border-[#E11D48]",
+    portraitBorder: "border-[#E11D48]/25 group-hover:border-[#E11D48]",
+  },
+  {
+    id: "purple",
+    label: "Deep Violet",
+    swatch: "#7C3AED",
+    border: "border-[#7C3AED]/35",
+    pill: "bg-[#7C3AED] text-white",
+    line: "bg-[#7C3AED]",
+    accentBar: "from-[#7C3AED] via-[#6D28D9] to-[#A78BFA]",
+    badge: "bg-[#7C3AED]/12 text-[#6D28D9] border-[#7C3AED]/30",
+    ringHover: "hover:border-[#7C3AED]",
+    portraitBorder: "border-[#7C3AED]/25 group-hover:border-[#7C3AED]",
+  },
+  {
+    id: "gold",
+    label: "Amber Gold",
+    swatch: "#D97706",
+    border: "border-[#D97706]/40",
+    pill: "bg-[#D97706] text-white",
+    line: "bg-[#D97706]",
+    accentBar: "from-[#D97706] via-[#F59E0B] to-[#FFC400]",
+    badge: "bg-[#D97706]/12 text-[#B45309] border-[#D97706]/30",
+    ringHover: "hover:border-[#D97706]",
+    portraitBorder: "border-[#D97706]/25 group-hover:border-[#D97706]",
+  },
+];
+
+export function getPanelFrameColorStyle(
+  color?: PanelFrameColor | string,
+  fallback: PanelFrameColor = "navy"
+): PanelFrameColorStyle {
+  return (
+    PANEL_FRAME_COLOR_OPTIONS.find((opt) => opt.id === color) ||
+    PANEL_FRAME_COLOR_OPTIONS.find((opt) => opt.id === fallback) ||
+    PANEL_FRAME_COLOR_OPTIONS[0]
+  );
+}
+
 export interface SummitPanelMember {
   id: string;
   name: string;
   role: string;
   designation: string;
   image: string;
+  /** Which panel frame this member appears in: "left" (Featured Frame) or "right" (Unified Grid Frame) */
+  frame?: "left" | "right";
+  /** Legacy alias kept for compatibility */
+  frameSlot?: "left" | "right";
+  /** Optional custom color theme for this member's card/role pill */
+  color?: PanelFrameColor;
   badgeColor?: string;
   topAccent?: string;
 }
@@ -69,6 +195,16 @@ export interface SummitPanelDiscussionContent {
   eyebrow: string;
   heading: string;
   subtitle: string;
+  /** Optional custom heading pill for the Left Featured Frame (default: "Moderator") */
+  leftFrameTitle?: string;
+  /** Optional custom heading pill for the Right Unified Frame (default: "Panelists") */
+  rightFrameTitle?: string;
+  /** Color theme for the Left Featured Frame (default: "navy") */
+  leftFrameColor?: PanelFrameColor;
+  /** Color theme for the Right Unified Frame (default: "orange") */
+  rightFrameColor?: PanelFrameColor;
+  leftFrameLabel?: string;
+  rightFrameLabel?: string;
   items: SummitPanelMember[];
 }
 
@@ -109,11 +245,76 @@ export interface SummitCtaContent {
   secondaryCtaHref: string;
 }
 
+export type SummitSectionKey =
+  | "hero"
+  | "objectives"
+  | "audience"
+  | "speakers"
+  | "panel"
+  | "schools"
+  | "videos"
+  | "cta";
+
+export type SummitSectionVisibility = Record<SummitSectionKey, boolean>;
+
+export type SummitCustomSectionLayout =
+  | "text_image"
+  | "cards_grid"
+  | "centered_banner"
+  | "gallery_strip";
+
+export type SummitCustomSectionPlacement =
+  | "after_hero"
+  | "after_objectives"
+  | "after_audience"
+  | "after_speakers"
+  | "after_panel"
+  | "after_schools"
+  | "after_videos"
+  | "after_cta";
+
+export interface SummitCustomSectionCard {
+  id: string;
+  badge?: string;
+  title: string;
+  description: string;
+  image?: string;
+}
+
+export interface SummitCustomSection {
+  id: string;
+  visible: boolean;
+  placement: SummitCustomSectionPlacement;
+  layout: SummitCustomSectionLayout;
+  theme: "light" | "navy" | "mint";
+  eyebrow: string;
+  heading: string;
+  body: string;
+  image?: string;
+  imagePosition?: "left" | "right";
+  ctaLabel?: string;
+  ctaHref?: string;
+  cards?: SummitCustomSectionCard[];
+}
+
+export const SUMMIT_DEFAULT_SECTION_VISIBILITY: SummitSectionVisibility = {
+  hero: true,
+  objectives: true,
+  audience: true,
+  speakers: true,
+  panel: true,
+  schools: true,
+  videos: true,
+  cta: true,
+};
+
 export interface SummitPageContent {
   meta: {
     title: string;
     description: string;
   };
+  sectionVisibility: SummitSectionVisibility;
+  customSections: SummitCustomSection[];
   hero: SummitHeroContent;
   objectives: SummitObjectivesContent;
   audience: SummitAudienceContent;
@@ -284,6 +485,8 @@ export const SUMMIT_CONTENT: SummitPageContent = {
     description:
       "The School Impact Summit 2026: 28 November 2026, Islamabad. Objectives, who should attend, speakers, past highlights and testimonials. Register online in minutes.",
   },
+  sectionVisibility: { ...SUMMIT_DEFAULT_SECTION_VISIBILITY },
+  customSections: [],
   hero: {
     desktopImage:
       "https://res.cloudinary.com/nrujj7vy/image/upload/v1795957505/tlc_cms_media/bduegrbgej3sw97uchbg.jpg",
@@ -361,6 +564,10 @@ export const SUMMIT_CONTENT: SummitPageContent = {
     eyebrow: "Panel Discussion",
     heading: "Redefining Success in a Changing World",
     subtitle: "Leadership, Wellbeing and Life Readiness in Education",
+    leftFrameTitle: "Moderator",
+    rightFrameTitle: "Panelists",
+    leftFrameColor: "navy",
+    rightFrameColor: "orange",
     items: SUMMIT_DEFAULT_PANEL_MEMBERS,
   },
   participatingSchools: {
@@ -486,8 +693,8 @@ export function normalizeSummitCms(
         ),
         topAccent: String(
           it?.topAccent ||
-            def?.topAccent ||
-            "from-[#102E4D] via-[#001B33] to-[#FFC400]"
+          def?.topAccent ||
+          "from-[#102E4D] via-[#001B33] to-[#FFC400]"
         ),
       };
     }),
@@ -511,6 +718,24 @@ export function normalizeSummitCms(
     ? defaults.panelDiscussion.items
     : rawPanelList;
 
+  const validPanelColors: PanelFrameColor[] = [
+    "navy",
+    "orange",
+    "emerald",
+    "blue",
+    "rose",
+    "purple",
+    "gold",
+  ];
+  const leftFrameColor: PanelFrameColor =
+    panelSrc.leftFrameColor && validPanelColors.includes(panelSrc.leftFrameColor)
+      ? panelSrc.leftFrameColor
+      : "navy";
+  const rightFrameColor: PanelFrameColor =
+    panelSrc.rightFrameColor && validPanelColors.includes(panelSrc.rightFrameColor)
+      ? panelSrc.rightFrameColor
+      : "orange";
+
   const panelDiscussion: SummitPanelDiscussionContent = {
     eyebrow: String(
       panelSrc.eyebrow || defaults.panelDiscussion.eyebrow
@@ -521,11 +746,49 @@ export function normalizeSummitCms(
     subtitle: String(
       panelSrc.subtitle ?? defaults.panelDiscussion.subtitle
     ),
+    leftFrameTitle: String(
+      panelSrc.leftFrameTitle ||
+      panelSrc.leftFrameLabel ||
+      defaults.panelDiscussion.leftFrameTitle ||
+      "Moderator"
+    ),
+    rightFrameTitle: String(
+      panelSrc.rightFrameTitle ||
+      panelSrc.rightFrameLabel ||
+      defaults.panelDiscussion.rightFrameTitle ||
+      "Panelists"
+    ),
+    leftFrameColor,
+    rightFrameColor,
+    leftFrameLabel:
+      typeof panelSrc.leftFrameLabel === "string"
+        ? panelSrc.leftFrameLabel
+        : "",
+    rightFrameLabel:
+      typeof panelSrc.rightFrameLabel === "string"
+        ? panelSrc.rightFrameLabel
+        : "",
     items: panelItemsRaw.map((it: Partial<SummitPanelMember>, i: number) => {
       const def =
         defaults.panelDiscussion.items[i] || defaults.panelDiscussion.items[0];
       const roleStr = String(it?.role || def?.role || "Panelist");
       const isMod = roleStr.toLowerCase().includes("moderator");
+      const frame: "left" | "right" =
+        it?.frame === "left" || it?.frame === "right"
+          ? it.frame
+          : it?.frameSlot === "left" || it?.frameSlot === "right"
+            ? it.frameSlot
+            : isMod
+              ? "left"
+              : "right";
+      const memberColor: PanelFrameColor | undefined =
+        it?.color && validPanelColors.includes(it.color)
+          ? it.color
+          : undefined;
+      const frameStyle = getPanelFrameColorStyle(
+        memberColor || (frame === "left" ? leftFrameColor : rightFrameColor),
+        frame === "left" ? leftFrameColor : rightFrameColor
+      );
       let imgPath = String(it?.image || def?.image || "/anonymous-female.svg");
       if (imgPath === "/moderator.jpg") imgPath = "/Submit/Panalist/moderator.jpg";
       if (imgPath === "/panelist1.jpg") imgPath = "/Submit/Panalist/panelist1.jpg";
@@ -535,18 +798,11 @@ export function normalizeSummitCms(
         role: roleStr,
         designation: String(it?.designation || def?.designation || ""),
         image: imgPath,
-        badgeColor: String(
-          it?.badgeColor ||
-            (isMod
-              ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
-              : "bg-[#FF7900] text-white border-[#FF7900]/30")
-        ),
-        topAccent: String(
-          it?.topAccent ||
-            (isMod
-              ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
-              : "from-[#FF7900] via-[#E56D00] to-[#FFC400]")
-        ),
+        frame,
+        frameSlot: frame,
+        color: memberColor,
+        badgeColor: `${frameStyle.pill} border-transparent`,
+        topAccent: frameStyle.accentBar,
       };
     }),
   };
@@ -644,11 +900,88 @@ export function normalizeSummitCms(
     ),
   };
 
+  // Section Visibility
+  const visSrc =
+    (src.sectionVisibility as Partial<SummitSectionVisibility> | undefined) || {};
+  const sectionVisibility: SummitSectionVisibility = {
+    hero: visSrc.hero !== false,
+    objectives: visSrc.objectives !== false,
+    audience: visSrc.audience !== false,
+    speakers: visSrc.speakers !== false,
+    panel: visSrc.panel !== false,
+    schools: visSrc.schools !== false,
+    videos: visSrc.videos !== false,
+    cta: visSrc.cta !== false,
+  };
+
+  // Custom Sections
+  const validPlacements: SummitCustomSectionPlacement[] = [
+    "after_hero",
+    "after_objectives",
+    "after_audience",
+    "after_speakers",
+    "after_panel",
+    "after_schools",
+    "after_videos",
+    "after_cta",
+  ];
+  const validLayouts: SummitCustomSectionLayout[] = [
+    "text_image",
+    "cards_grid",
+    "centered_banner",
+    "gallery_strip",
+  ];
+  const validThemes: Array<"light" | "navy" | "mint"> = ["light", "navy", "mint"];
+
+  const customSectionsRaw = Array.isArray(src.customSections)
+    ? (src.customSections as Array<Partial<SummitCustomSection>>)
+    : [];
+
+  const customSections: SummitCustomSection[] = customSectionsRaw.map(
+    (sec, idx) => {
+      const placement =
+        sec?.placement && validPlacements.includes(sec.placement)
+          ? sec.placement
+          : "after_videos";
+      const layout =
+        sec?.layout && validLayouts.includes(sec.layout)
+          ? sec.layout
+          : "text_image";
+      const theme =
+        sec?.theme && validThemes.includes(sec.theme) ? sec.theme : "light";
+      const rawCards = Array.isArray(sec?.cards) ? sec.cards : [];
+
+      return {
+        id: String(sec?.id || `custom-section-${idx + 1}`),
+        visible: sec?.visible !== false,
+        placement,
+        layout,
+        theme,
+        eyebrow: String(sec?.eyebrow ?? ""),
+        heading: String(sec?.heading || "New Event Section"),
+        body: String(sec?.body ?? ""),
+        image: sec?.image ? String(sec.image) : "",
+        imagePosition: sec?.imagePosition === "left" ? "left" : "right",
+        ctaLabel: sec?.ctaLabel ? String(sec.ctaLabel) : "",
+        ctaHref: sec?.ctaHref ? String(sec.ctaHref) : "",
+        cards: rawCards.map((c, cIdx) => ({
+          id: String(c?.id || `card-${idx + 1}-${cIdx + 1}`),
+          badge: c?.badge ? String(c.badge) : "",
+          title: String(c?.title || `Item ${cIdx + 1}`),
+          description: String(c?.description ?? ""),
+          image: c?.image ? String(c.image) : "",
+        })),
+      };
+    }
+  );
+
   return {
     meta: {
       title: defaults.meta.title,
       description: defaults.meta.description,
     },
+    sectionVisibility,
+    customSections,
     hero,
     objectives: {
       ...objectives,

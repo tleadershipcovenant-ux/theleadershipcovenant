@@ -38,7 +38,10 @@ import {
 import { MdArrowForward, MdClose } from "react-icons/md";
 import {
   SUMMIT_CONTENT,
+  PANEL_FRAME_COLOR_OPTIONS,
+  getPanelFrameColorStyle,
   normalizeSummitCms,
+  type PanelFrameColor,
   type SummitPageContent,
   type SummitSpeaker,
   type SummitPanelMember,
@@ -46,9 +49,12 @@ import {
   type SummitVideoItem,
   type SummitObjectiveItem,
   type SummitAudienceRole,
+  type SummitSectionKey,
+  type SummitCustomSection,
 } from "@/content/summit";
 import { invalidateCmsClientCache } from "@/lib/cms-client";
 import { cmsInputClass } from "@/components/admin/cms-fields";
+import SummitCustomSectionsTab from "@/components/admin/SummitCustomSectionsTab";
 
 function extractYouTubeId(urlOrId: string): string {
   const clean = urlOrId.trim();
@@ -96,6 +102,7 @@ export default function SummitCmsEditor({
     | "schools"
     | "videos"
     | "cta"
+    | "sections"
   >("hero");
 
   // Speaker Modal State
@@ -247,6 +254,82 @@ export default function SummitCmsEditor({
     setFeedback(null);
     await persistSummitContent(contentRef.current, visibleRef.current);
   }, [persistSummitContent]);
+
+  // Toggle Show / Hide for any built-in section (auto-publishes live immediately)
+  const handleToggleSectionVisibility = useCallback(
+    (sectionKey: SummitSectionKey, label?: string) => {
+      const currentVis = contentRef.current.sectionVisibility;
+      const nextVal = currentVis[sectionKey] === false ? true : false;
+      const nextContent: SummitPageContent = {
+        ...contentRef.current,
+        sectionVisibility: {
+          ...currentVis,
+          [sectionKey]: nextVal,
+        },
+      };
+      contentRef.current = nextContent;
+      setContent(nextContent);
+      persistSummitContent(
+        nextContent,
+        visibleRef.current,
+        `${label || "Section"} is now ${
+          nextVal ? "Visible" : "Hidden"
+        } on the public /event page.`
+      );
+    },
+    [persistSummitContent]
+  );
+
+  // Update Custom Sections list (auto-publishes live immediately)
+  const handleUpdateCustomSections = useCallback(
+    (nextSections: SummitCustomSection[], message: string) => {
+      const nextContent: SummitPageContent = {
+        ...contentRef.current,
+        customSections: nextSections,
+      };
+      contentRef.current = nextContent;
+      setContent(nextContent);
+      persistSummitContent(nextContent, visibleRef.current, message);
+    },
+    [persistSummitContent]
+  );
+
+  // Reusable Section Show/Hide Pill Button placed in every built-in section header
+  const renderSectionVisibilityToggle = (
+    sectionKey: SummitSectionKey,
+    sectionLabel: string
+  ) => {
+    const isShown = content.sectionVisibility[sectionKey] !== false;
+    return (
+      <button
+        type="button"
+        disabled={saving}
+        onClick={() => handleToggleSectionVisibility(sectionKey, sectionLabel)}
+        className={`px-3.5 py-2 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 border transition-all cursor-pointer shrink-0 disabled:opacity-50 ${
+          isShown
+            ? "bg-emerald-50 hover:bg-rose-50 text-emerald-800 hover:text-rose-700 border-emerald-200 hover:border-rose-200"
+            : "bg-rose-600 hover:bg-emerald-600 text-white border-rose-600 hover:border-emerald-600 shadow-xs"
+        }`}
+        title={
+          isShown
+            ? `Click to hide ${sectionLabel} from /event`
+            : `Click to show ${sectionLabel} on /event`
+        }
+      >
+        {isShown ? (
+          <>
+            <Eye className="w-3.5 h-3.5" />
+            <span>Visible on /event · Hide</span>
+          </>
+        ) : (
+          <>
+            <EyeOff className="w-3.5 h-3.5" />
+            <span>Hidden on /event · Show</span>
+          </>
+        )}
+      </button>
+    );
+  };
 
   // Keyboard shortcut Ctrl+S
   useEffect(() => {
@@ -606,25 +689,32 @@ export default function SummitCmsEditor({
   // CRUD FOR PANEL DISCUSSION MEMBERS
   // ───────────────────────────────────────────────────────────────────────────
   const handleOpenAddPanelMember = (
-    defaultRole: "Moderator" | "Panelist" = "Panelist"
+    defaultRole: string = "Panelist",
+    defaultFrame: "left" | "right" = "right"
   ) => {
-    const isMod = defaultRole === "Moderator";
+    const frameColorId: PanelFrameColor =
+      defaultFrame === "left"
+        ? content.panelDiscussion.leftFrameColor || "navy"
+        : content.panelDiscussion.rightFrameColor || "orange";
+    const style = getPanelFrameColorStyle(frameColorId, frameColorId);
     const newMember: SummitPanelMember = {
       id: `panel-${Date.now()}`,
-      name: isMod ? "New Moderator" : "New Panelist",
+      name: "",
       role: defaultRole,
-      designation: "Educational Leader & Institutional Head",
-      image: isMod ? "/Submit/Panalist/moderator.jpg" : "/anonymous-female.svg",
-      badgeColor: isMod
-        ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
-        : "bg-[#FF7900] text-white border-[#FF7900]/30",
-      topAccent: isMod
-        ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
-        : "from-[#FF7900] via-[#E56D00] to-[#FFC400]",
+      designation: "",
+      image:
+        defaultFrame === "left"
+          ? "/Submit/Panalist/moderator.jpg"
+          : "/anonymous-female.svg",
+      frame: defaultFrame,
+      frameSlot: defaultFrame,
+      color: undefined,
+      badgeColor: `${style.pill} border-transparent`,
+      topAccent: style.accentBar,
     };
     setPanelModalData(newMember);
     setPanelModalPosition(
-      isMod ? 0 : content.panelDiscussion.items.length
+      defaultFrame === "left" ? 0 : content.panelDiscussion.items.length
     );
     setIsAddingPanel(true);
     setEditingPanelIndex(null);
@@ -633,7 +723,13 @@ export default function SummitCmsEditor({
   const handleOpenEditPanelMember = (index: number) => {
     const target = content.panelDiscussion.items[index];
     if (!target) return;
-    setPanelModalData({ ...target });
+    const resolvedFrame: "left" | "right" =
+      target.frame === "left" || target.frame === "right"
+        ? target.frame
+        : target.role?.toLowerCase().includes("moderator")
+        ? "left"
+        : "right";
+    setPanelModalData({ ...target, frame: resolvedFrame, frameSlot: resolvedFrame });
     setPanelModalPosition(index);
     setEditingPanelIndex(index);
     setIsAddingPanel(false);
@@ -645,23 +741,31 @@ export default function SummitCmsEditor({
       return;
     }
     const roleVal = panelModalData.role.trim() || "Panelist";
-    const isMod = roleVal.toLowerCase().includes("moderator");
+    const resolvedFrame: "left" | "right" =
+      panelModalData.frame === "left" || panelModalData.frame === "right"
+        ? panelModalData.frame
+        : roleVal.toLowerCase().includes("moderator")
+        ? "left"
+        : "right";
+    const fallbackFrameColor: PanelFrameColor =
+      resolvedFrame === "left"
+        ? content.panelDiscussion.leftFrameColor || "navy"
+        : content.panelDiscussion.rightFrameColor || "orange";
+    const style = getPanelFrameColorStyle(
+      panelModalData.color || fallbackFrameColor,
+      fallbackFrameColor
+    );
     const readyMember: SummitPanelMember = {
       ...panelModalData,
       name: panelModalData.name.trim(),
       role: roleVal,
       designation: panelModalData.designation.trim(),
       image: panelModalData.image.trim() || "/anonymous-female.svg",
-      badgeColor:
-        panelModalData.badgeColor ||
-        (isMod
-          ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
-          : "bg-[#FF7900] text-white border-[#FF7900]/30"),
-      topAccent:
-        panelModalData.topAccent ||
-        (isMod
-          ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
-          : "from-[#FF7900] via-[#E56D00] to-[#FFC400]"),
+      frame: resolvedFrame,
+      frameSlot: resolvedFrame,
+      color: panelModalData.color,
+      badgeColor: `${style.pill} border-transparent`,
+      topAccent: style.accentBar,
     };
 
     const nextList = [...content.panelDiscussion.items];
@@ -1023,17 +1127,20 @@ export default function SummitCmsEditor({
             }}
           >
             {[
-              { id: "hero", label: "01 Hero Photographic Banner", icon: ImageIcon },
-              { id: "objectives", label: "02 Summit Objectives", icon: Target },
-              { id: "audience", label: "03 Target Audience Roles", icon: Users },
-              { id: "speakers", label: "04 Speakers & Facilitators", icon: Sparkles },
-              { id: "panel", label: "05 Panel Discussion", icon: GraduationCap },
-              { id: "schools", label: "06 Participating Schools", icon: Building2 },
-              { id: "videos", label: "07 Watch & Relive Videos", icon: Video },
-              { id: "cta", label: "08 Reserve Seat CTA", icon: Layers },
+              { id: "hero", label: "01 Hero Photographic Banner", icon: ImageIcon, key: "hero" as SummitSectionKey },
+              { id: "objectives", label: "02 Summit Objectives", icon: Target, key: "objectives" as SummitSectionKey },
+              { id: "audience", label: "03 Target Audience Roles", icon: Users, key: "audience" as SummitSectionKey },
+              { id: "speakers", label: "04 Speakers & Facilitators", icon: Sparkles, key: "speakers" as SummitSectionKey },
+              { id: "panel", label: "05 Panel Discussion", icon: GraduationCap, key: "panel" as SummitSectionKey },
+              { id: "schools", label: "06 Participating Schools", icon: Building2, key: "schools" as SummitSectionKey },
+              { id: "videos", label: "07 Watch & Relive Videos", icon: Video, key: "videos" as SummitSectionKey },
+              { id: "cta", label: "08 Reserve Seat CTA", icon: Layers, key: "cta" as SummitSectionKey },
+              { id: "sections", label: "09 Show/Hide & + New Sections", icon: Plus, key: null },
             ].map((tab) => {
               const TabIcon = tab.icon;
               const isActive = activeTab === tab.id;
+              const isHiddenSection =
+                tab.key !== null && content.sectionVisibility[tab.key] === false;
               return (
                 <button
                   key={tab.id}
@@ -1042,11 +1149,26 @@ export default function SummitCmsEditor({
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                     isActive
                       ? "bg-[#FFC400] text-[#001B33] shadow-md font-extrabold ring-1 ring-[#FFC400]"
+                      : tab.id === "sections"
+                      ? "bg-[#FF7900]/20 text-[#FFC400] hover:bg-[#FF7900]/35 border border-[#FF7900]/40"
+                      : isHiddenSection
+                      ? "bg-white/5 text-slate-400 hover:bg-white/10 border border-dashed border-white/20 opacity-75"
                       : "bg-white/5 text-slate-300 hover:bg-white/15 hover:text-white border border-white/5"
                   }`}
                 >
-                  <TabIcon className={`w-3.5 h-3.5 ${isActive ? "text-[#001B33]" : "text-slate-400"}`} />
+                  <TabIcon className={`w-3.5 h-3.5 ${isActive ? "text-[#001B33]" : tab.id === "sections" ? "text-[#FFC400]" : "text-slate-400"}`} />
                   <span>{tab.label}</span>
+                  {isHiddenSection && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded bg-rose-500/80 text-white text-[9px] font-black uppercase tracking-wider">
+                      <EyeOff className="w-2.5 h-2.5" />
+                      Hidden
+                    </span>
+                  )}
+                  {tab.id === "sections" && content.customSections.length > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-white text-[#001B33] text-[9.5px] font-black">
+                      +{content.customSections.length}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1094,7 +1216,7 @@ export default function SummitCmsEditor({
         {activeTab === "hero" && (
           <div className="space-y-6">
             <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-sm">
-              <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FF7900]">
                     Section 01
@@ -1106,6 +1228,7 @@ export default function SummitCmsEditor({
                     Manage the main banner picture, responsive mobile picture, and floating registration CTA.
                   </p>
                 </div>
+                {renderSectionVisibilityToggle("hero", "Hero Photographic Banner")}
               </div>
 
               {/* Dual Live Preview Cards: Desktop Hero (Left) + Mobile Hero (Right) */}
@@ -1323,7 +1446,7 @@ export default function SummitCmsEditor({
         {activeTab === "objectives" && (
           <div className="space-y-6">
             <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-sm">
-              <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FF7900]">
                     Section 02
@@ -1335,28 +1458,31 @@ export default function SummitCmsEditor({
                     Edit the intro narrative and the core pillars: Discover, Voice, Impact.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newObj: SummitObjectiveItem = {
-                      id: `obj-${Date.now()}`,
-                      title: "NEW OBJECTIVE",
-                      text: "Describe what participants will explore or accomplish.",
-                      takeaway: "Key Focus • Outcome",
-                    };
-                    setContent((prev) => ({
-                      ...prev,
-                      objectives: {
-                        ...prev.objectives,
-                        items: [...prev.objectives.items, newObj],
-                      },
-                    }));
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Pillar</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {renderSectionVisibilityToggle("objectives", "Summit Objectives")}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newObj: SummitObjectiveItem = {
+                        id: `obj-${Date.now()}`,
+                        title: "NEW OBJECTIVE",
+                        text: "Describe what participants will explore or accomplish.",
+                        takeaway: "Key Focus • Outcome",
+                      };
+                      setContent((prev) => ({
+                        ...prev,
+                        objectives: {
+                          ...prev.objectives,
+                          items: [...prev.objectives.items, newObj],
+                        },
+                      }));
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Pillar</span>
+                  </button>
+                </div>
               </div>
 
               {/* Section Heading & Body */}
@@ -1513,7 +1639,7 @@ export default function SummitCmsEditor({
         {activeTab === "audience" && (
           <div className="space-y-6">
             <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-sm">
-              <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FF7900]">
                     Section 03
@@ -1525,27 +1651,30 @@ export default function SummitCmsEditor({
                     Manage the pull quote and the attendee role cards.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const newRole: SummitAudienceRole = {
-                      role: "New Leadership Role",
-                      icon: "building",
-                      topGradient: "from-[#102E4D] to-[#FFC400]",
-                    };
-                    setContent((prev) => ({
-                      ...prev,
-                      audience: {
-                        ...prev.audience,
-                        items: [...prev.audience.items, newRole],
-                      },
-                    }));
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shadow-sm"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Role</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {renderSectionVisibilityToggle("audience", "Target Audience")}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newRole: SummitAudienceRole = {
+                        role: "New Leadership Role",
+                        icon: "building",
+                        topGradient: "from-[#102E4D] to-[#FFC400]",
+                      };
+                      setContent((prev) => ({
+                        ...prev,
+                        audience: {
+                          ...prev.audience,
+                          items: [...prev.audience.items, newRole],
+                        },
+                      }));
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shadow-sm cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Role</span>
+                  </button>
+                </div>
               </div>
 
               {/* Heading & Pull Quote */}
@@ -1696,14 +1825,17 @@ export default function SummitCmsEditor({
                     Manage distinguished facilitators, their biographies, photos, and roles.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleOpenAddSpeaker}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Add Facilitator</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {renderSectionVisibilityToggle("speakers", "Speakers & Facilitators")}
+                  <button
+                    type="button"
+                    onClick={handleOpenAddSpeaker}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Add Facilitator</span>
+                  </button>
+                </div>
               </div>
 
               {/* Section Header Controls */}
@@ -1940,27 +2072,20 @@ export default function SummitCmsEditor({
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5 flex-wrap">
+                  {renderSectionVisibilityToggle("panel", "Panel Discussion")}
                   <button
                     type="button"
-                    onClick={() => handleOpenAddPanelMember("Moderator")}
-                    className="px-4 py-2.5 rounded-xl bg-[#102E4D] hover:bg-[#001B33] text-[#FFC400] text-xs font-extrabold uppercase tracking-wider shadow-sm transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    onClick={() => handleOpenAddPanelMember("Panelist", "right")}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] hover:from-[#E56D00] hover:to-[#CC5F00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-1.5 cursor-pointer active:scale-95"
                   >
                     <Plus className="w-4 h-4" />
-                    <span>+ Add Moderator</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleOpenAddPanelMember("Panelist")}
-                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>+ Add Panelist</span>
+                    <span>Add New</span>
                   </button>
                 </div>
               </div>
 
               {/* Section Header Controls */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
                 <div>
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
                     Section Eyebrow
@@ -2023,36 +2148,193 @@ export default function SummitCmsEditor({
                 </div>
               </div>
 
+              {/* Upper Frame Titles & Frame Color Customization */}
+              {(() => {
+                const leftFrameColor =
+                  content.panelDiscussion.leftFrameColor || "navy";
+                const rightFrameColor =
+                  content.panelDiscussion.rightFrameColor || "orange";
+                const leftStyle = getPanelFrameColorStyle(leftFrameColor, "navy");
+                const rightStyle = getPanelFrameColorStyle(rightFrameColor, "orange");
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-8">
+                    {/* Left Frame Settings */}
+                    <div
+                      className={`rounded-2xl border-2 ${leftStyle.border} bg-slate-50/70 p-4 space-y-3`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#102E4D]">
+                          Left Featured Frame
+                        </span>
+                        <span
+                          className={`px-3 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest ${leftStyle.pill}`}
+                        >
+                          {content.panelDiscussion.leftFrameTitle || "Moderator"}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        className={cmsInputClass}
+                        value={content.panelDiscussion.leftFrameTitle || ""}
+                        placeholder="Moderator (or Host, Session Chair...)"
+                        onChange={(e) =>
+                          setContent((prev) => ({
+                            ...prev,
+                            panelDiscussion: {
+                              ...prev.panelDiscussion,
+                              leftFrameTitle: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <div>
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                          Frame Color Theme
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {PANEL_FRAME_COLOR_OPTIONS.map((opt) => {
+                            const active = leftFrameColor === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  setContent((prev) => ({
+                                    ...prev,
+                                    panelDiscussion: {
+                                      ...prev.panelDiscussion,
+                                      leftFrameColor: opt.id,
+                                    },
+                                  }))
+                                }
+                                title={opt.label}
+                                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? "bg-white border-[#102E4D] text-[#102E4D] shadow-xs ring-2 ring-[#102E4D]/15"
+                                    : "bg-white/80 border-slate-200 text-slate-600 hover:border-slate-300"
+                                }`}
+                              >
+                                <span
+                                  className="w-3 h-3 rounded-full shrink-0 border border-black/10"
+                                  style={{ backgroundColor: opt.swatch }}
+                                />
+                                <span>{opt.label.split(" ")[0]}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Right Frame Settings */}
+                    <div
+                      className={`rounded-2xl border-2 ${rightStyle.border} bg-slate-50/70 p-4 space-y-3`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-[#102E4D]">
+                          Right Unified Main Frame
+                        </span>
+                        <span
+                          className={`px-3 py-0.5 rounded-full text-[10px] font-extrabold uppercase tracking-widest ${rightStyle.pill}`}
+                        >
+                          {content.panelDiscussion.rightFrameTitle || "Panelists"}
+                        </span>
+                      </div>
+                      <input
+                        type="text"
+                        className={cmsInputClass}
+                        value={content.panelDiscussion.rightFrameTitle || ""}
+                        placeholder="Panelists (or Speakers, Distinguished Guests...)"
+                        onChange={(e) =>
+                          setContent((prev) => ({
+                            ...prev,
+                            panelDiscussion: {
+                              ...prev.panelDiscussion,
+                              rightFrameTitle: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                      <div>
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                          Frame Color Theme
+                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {PANEL_FRAME_COLOR_OPTIONS.map((opt) => {
+                            const active = rightFrameColor === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() =>
+                                  setContent((prev) => ({
+                                    ...prev,
+                                    panelDiscussion: {
+                                      ...prev.panelDiscussion,
+                                      rightFrameColor: opt.id,
+                                    },
+                                  }))
+                                }
+                                title={opt.label}
+                                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                                  active
+                                    ? "bg-white border-[#102E4D] text-[#102E4D] shadow-xs ring-2 ring-[#102E4D]/15"
+                                    : "bg-white/80 border-slate-200 text-slate-600 hover:border-slate-300"
+                                }`}
+                              >
+                                <span
+                                  className="w-3 h-3 rounded-full shrink-0 border border-black/10"
+                                  style={{ backgroundColor: opt.swatch }}
+                                />
+                                <span>{opt.label.split(" ")[0]}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Panel Members Compact Equal-Sized Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 items-stretch">
                 {content.panelDiscussion.items.map((member, idx) => {
-                  const isMod = member.role?.toLowerCase().includes("moderator");
+                  const isMod =
+                    member.frame === "left" ||
+                    (!member.frame &&
+                      member.role?.toLowerCase().includes("moderator"));
+                  const frameColorId: PanelFrameColor = isMod
+                    ? content.panelDiscussion.leftFrameColor || "navy"
+                    : content.panelDiscussion.rightFrameColor || "orange";
+                  const memberStyle = getPanelFrameColorStyle(
+                    member.color || frameColorId,
+                    frameColorId
+                  );
                   return (
                     <div
                       key={member.id || idx}
-                      className="rounded-2xl bg-white border border-[#D7F5EF] hover:border-[#FFC400] shadow-sm hover:shadow-lg transition-all duration-200 overflow-hidden flex flex-col justify-between group relative"
+                      className={`rounded-2xl bg-white border border-[#D7F5EF] ${memberStyle.ringHover} shadow-sm hover:shadow-lg transition-all duration-200 overflow-hidden flex flex-col justify-between group relative`}
                     >
                       <div
-                        className={`h-1.5 w-full bg-gradient-to-r ${
-                          member.topAccent ||
-                          (isMod
-                            ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
-                            : "from-[#FF7900] via-[#E56D00] to-[#FFC400]")
-                        }`}
+                        className={`h-1.5 w-full bg-gradient-to-r ${memberStyle.accentBar}`}
                       />
 
                       <div className="p-5 flex-1 flex flex-col items-center justify-between text-center">
                         <div className="flex flex-col items-center">
-                          <span
-                            className={`text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full border ${
-                              member.badgeColor ||
-                              (isMod
-                                ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
-                                : "bg-[#FF7900] text-white border-[#FF7900]/30")
-                            } inline-block mb-3`}
-                          >
-                            {member.role}
-                          </span>
+                          <div className="flex items-center gap-1.5 mb-3 flex-wrap justify-center">
+                            <span
+                              className={`text-[10px] font-extrabold uppercase tracking-widest px-3 py-1 rounded-full ${memberStyle.pill}`}
+                            >
+                              {member.role}
+                            </span>
+                            <span className="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                              {isMod
+                                ? content.panelDiscussion.leftFrameTitle || "Left Frame"
+                                : content.panelDiscussion.rightFrameTitle || "Right Card"}
+                            </span>
+                          </div>
 
                           <div className="w-22 h-22 rounded-full overflow-hidden bg-[#EAF6F3] border-2 border-slate-200 shadow-sm mb-3">
                             <img
@@ -2074,7 +2356,7 @@ export default function SummitCmsEditor({
                         </div>
                       </div>
 
-                      {/* Quick Card Position & Role Selector + Toolbar */}
+                      {/* Quick Card Position, Frame & Role Selector + Toolbar */}
                       <div className="bg-slate-50 border-t border-slate-100 px-4 py-3 space-y-2.5">
                         <div className="grid grid-cols-2 gap-2">
                           <div>
@@ -2108,47 +2390,83 @@ export default function SummitCmsEditor({
 
                           <div>
                             <label className="block text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
-                              Member Role
+                              Display Frame
                             </label>
                             <select
-                              value={
-                                [
-                                  "Moderator",
-                                  "Panelist",
-                                  "1st Panelist",
-                                  "2nd Panelist",
-                                  "3rd Panelist",
-                                  "Keynote Panelist",
-                                ].includes(member.role)
-                                  ? member.role
-                                  : "__custom__"
-                              }
+                              value={isMod ? "left" : "right"}
                               onChange={(e) => {
-                                if (e.target.value !== "__custom__") {
-                                  handleSetPanelRoleInline(idx, e.target.value);
-                                } else {
-                                  handleOpenEditPanelMember(idx);
-                                }
+                                const nextFrame =
+                                  e.target.value === "left" ? "left" : "right";
+                                const leftStyle = nextFrame === "left";
+                                const list = [...content.panelDiscussion.items];
+                                list[idx] = {
+                                  ...member,
+                                  frame: nextFrame,
+                                  badgeColor: leftStyle
+                                    ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
+                                    : "bg-[#FF7900] text-white border-[#FF7900]/30",
+                                  topAccent: leftStyle
+                                    ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
+                                    : "from-[#FF7900] via-[#E56D00] to-[#FFC400]",
+                                };
+                                setContent((prev) => ({
+                                  ...prev,
+                                  panelDiscussion: {
+                                    ...prev.panelDiscussion,
+                                    items: list,
+                                  },
+                                }));
                               }}
                               className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-bold text-[#102E4D] focus:border-[#FF7900] focus:outline-none cursor-pointer"
                             >
-                              <option value="Moderator">Moderator</option>
-                              <option value="Panelist">Panelist</option>
-                              <option value="1st Panelist">1st Panelist</option>
-                              <option value="2nd Panelist">2nd Panelist</option>
-                              <option value="3rd Panelist">3rd Panelist</option>
-                              <option value="Keynote Panelist">Keynote Panelist</option>
-                              {![
-                                "Moderator",
-                                "Panelist",
-                                "1st Panelist",
-                                "2nd Panelist",
-                                "3rd Panelist",
-                                "Keynote Panelist",
-                              ].includes(member.role) && (
-                                <option value="__custom__">{member.role}</option>
-                              )}
+                              <option value="left">Left Frame (Navy)</option>
+                              <option value="right">Right Card (Orange)</option>
                             </select>
+                          </div>
+
+                          <div className="col-span-2">
+                            <label className="block text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500 mb-1">
+                              Member Role (Select Preset or Type Custom)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={member.role}
+                                placeholder="e.g. Moderator, Host, Chair, Panelist..."
+                                onChange={(e) => {
+                                  const nextRole = e.target.value;
+                                  const list = [...content.panelDiscussion.items];
+                                  list[idx] = { ...member, role: nextRole };
+                                  setContent((prev) => ({
+                                    ...prev,
+                                    panelDiscussion: {
+                                      ...prev.panelDiscussion,
+                                      items: list,
+                                    },
+                                  }));
+                                }}
+                                className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#102E4D] focus:border-[#FF7900] focus:outline-none"
+                              />
+                              <select
+                                value=""
+                                onChange={(e) => {
+                                  if (!e.target.value) return;
+                                  handleSetPanelRoleInline(idx, e.target.value);
+                                }}
+                                className="w-24 shrink-0 rounded-lg border border-slate-200 bg-white px-1.5 py-1.5 text-[10.5px] font-bold text-slate-600 focus:border-[#FF7900] focus:outline-none cursor-pointer"
+                                title="Quick role preset"
+                              >
+                                <option value="">Presets...</option>
+                                <option value="Moderator">Moderator</option>
+                                <option value="Co-Moderator">Co-Moderator</option>
+                                <option value="Host">Host</option>
+                                <option value="Session Chair">Session Chair</option>
+                                <option value="Panelist">Panelist</option>
+                                <option value="Keynote Panelist">Keynote Panelist</option>
+                                <option value="Guest Speaker">Guest Speaker</option>
+                                <option value="Chief Guest">Chief Guest</option>
+                              </select>
+                            </div>
                           </div>
                         </div>
 
@@ -2233,14 +2551,17 @@ export default function SummitCmsEditor({
                     Manage partner school logos and names featured in the continuous participating schools slider.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleOpenAddSchool}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Add School Logo</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {renderSectionVisibilityToggle("schools", "Participating Schools")}
+                  <button
+                    type="button"
+                    onClick={handleOpenAddSchool}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Add School Logo</span>
+                  </button>
+                </div>
               </div>
 
               {/* Section Header Controls */}
@@ -2408,14 +2729,17 @@ export default function SummitCmsEditor({
                     Manage highlight videos, YouTube IDs, custom thumbnails, and descriptions.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleOpenAddVideo}
-                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>+ Add Video</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {renderSectionVisibilityToggle("videos", "Watch & Relive Videos")}
+                  <button
+                    type="button"
+                    onClick={handleOpenAddVideo}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer active:scale-95"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>+ Add Video</span>
+                  </button>
+                </div>
               </div>
 
               {/* Section Header */}
@@ -2555,10 +2879,10 @@ export default function SummitCmsEditor({
         {activeTab === "cta" && (
           <div className="space-y-6">
             <div className="bg-white rounded-3xl border border-slate-200/80 p-6 sm:p-8 shadow-sm">
-              <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-6 pb-4 border-b border-slate-100">
                 <div>
                   <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FF7900]">
-                    Section 06
+                    Section 08
                   </span>
                   <h2 className="text-xl font-serif font-black text-[#102E4D]">
                     Reserve Your Seat CTA Banner
@@ -2567,6 +2891,7 @@ export default function SummitCmsEditor({
                     Manage the bottom call-to-action banner shown to visitors at the end of the page.
                   </p>
                 </div>
+                {renderSectionVisibilityToggle("cta", "Reserve Your Seat CTA")}
               </div>
 
               {/* Live Preview */}
@@ -2737,6 +3062,21 @@ export default function SummitCmsEditor({
               </div>
             </div>
           </div>
+        )}
+
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {/* TAB 09: SHOW/HIDE SECTIONS & CUSTOM SECTIONS BUILDER                */}
+        {/* ═══════════════════════════════════════════════════════════════════ */}
+        {activeTab === "sections" && (
+          <SummitCustomSectionsTab
+            sectionVisibility={content.sectionVisibility}
+            customSections={content.customSections}
+            onToggleBuiltinSection={(key) => handleToggleSectionVisibility(key)}
+            onJumpToBuiltinTab={(key) => setActiveTab(key)}
+            onUpdateCustomSections={handleUpdateCustomSections}
+            triggerImageUpload={triggerImageUpload}
+            isUploading={isUploading}
+          />
         )}
       </main>
 
@@ -3150,16 +3490,19 @@ export default function SummitCmsEditor({
       {/* PANEL DISCUSSION MEMBER EDIT / ADD MODAL                            */}
       {/* ─────────────────────────────────────────────────────────────────── */}
       {panelModalData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="p-5 sm:p-6 bg-[#001B33] text-white flex items-center justify-between">
-              <div>
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FFC400]">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-black/60 backdrop-blur-xs">
+          <div className="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Signature Brand Top Accent */}
+            <div className="h-1 w-full bg-gradient-to-r from-[#FFC400] via-[#FF7900] to-[#FFC400] shrink-0" />
+
+            <div className="px-6 py-5 sm:px-8 bg-[#001B33] text-white flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <span className="text-[10px] font-extrabold uppercase tracking-widest text-[#FFC400] block mb-0.5">
                   {isAddingPanel
                     ? "Add Panel Discussion Member"
                     : "Edit Panel Discussion Member"}
                 </span>
-                <h3 className="font-serif font-black text-lg sm:text-xl">
+                <h3 className="font-serif font-black text-xl sm:text-2xl truncate">
                   {panelModalData.name || "Panel Member"}
                 </h3>
               </div>
@@ -3170,17 +3513,20 @@ export default function SummitCmsEditor({
                   setIsAddingPanel(false);
                   setEditingPanelIndex(null);
                 }}
-                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                aria-label="Close modal"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-8">
-              <div className="lg:col-span-7 space-y-4">
+            <div className="flex-1 overflow-y-auto p-6 sm:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+              {/* Left Column: Clean Aligned Form */}
+              <div className="lg:col-span-7 space-y-5">
+                {/* Full Name */}
                 <div>
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
-                    Full Name *
+                    Full Name <span className="text-[#FF7900]">*</span>
                   </label>
                   <input
                     type="text"
@@ -3196,7 +3542,8 @@ export default function SummitCmsEditor({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                {/* Position & Display Frame (2 Even Columns — No Truncation) */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
                       Card Display Position
@@ -3229,75 +3576,152 @@ export default function SummitCmsEditor({
 
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
-                      Quick Role Preset
+                      Display Frame
                     </label>
                     <select
                       className={cmsInputClass}
                       value={
-                        [
-                          "Moderator",
-                          "Panelist",
-                          "1st Panelist",
-                          "2nd Panelist",
-                          "3rd Panelist",
-                          "Keynote Panelist",
-                        ].includes(panelModalData.role)
-                          ? panelModalData.role
-                          : "__custom__"
+                        panelModalData.frame ||
+                        (panelModalData.role?.toLowerCase().includes("moderator")
+                          ? "left"
+                          : "right")
                       }
                       onChange={(e) => {
-                        if (e.target.value === "__custom__") return;
-                        const nextRole = e.target.value;
-                        const isMod = nextRole.toLowerCase().includes("moderator");
+                        const nextFrame =
+                          e.target.value === "left" ? "left" : "right";
+                        const isLeft = nextFrame === "left";
                         setPanelModalData({
                           ...panelModalData,
-                          role: nextRole,
-                          badgeColor: isMod
+                          frame: nextFrame,
+                          badgeColor: isLeft
                             ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
                             : "bg-[#FF7900] text-white border-[#FF7900]/30",
-                          topAccent: isMod
+                          topAccent: isLeft
                             ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
                             : "from-[#FF7900] via-[#E56D00] to-[#FFC400]",
                         });
                       }}
                     >
-                      <option value="Moderator">Moderator (Navy &amp; Gold)</option>
-                      <option value="Panelist">Panelist (Orange &amp; Gold)</option>
-                      <option value="1st Panelist">1st Panelist</option>
-                      <option value="2nd Panelist">2nd Panelist</option>
-                      <option value="3rd Panelist">3rd Panelist</option>
-                      <option value="Keynote Panelist">Keynote Panelist</option>
-                      <option value="__custom__">Custom Role Label</option>
+                      <option value="left">Left Frame (Navy Full-Cover)</option>
+                      <option value="right">Right Card (Orange Grid)</option>
                     </select>
                   </div>
+                </div>
 
+                {/* Role Badge Text + Quick Role Presets */}
+                <div className="rounded-2xl bg-slate-50/80 border border-slate-200/80 p-4 space-y-3">
                   <div>
                     <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
-                      Role Badge Text
+                      Custom Role Badge Text
                     </label>
                     <input
                       type="text"
                       className={cmsInputClass}
                       value={panelModalData.role}
-                      placeholder="Moderator or Panelist"
-                      onChange={(e) => {
-                        const nextRole = e.target.value;
-                        const isMod = nextRole.toLowerCase().includes("moderator");
+                      placeholder="e.g. Moderator, Host, Session Chair, Guest Speaker, Panelist..."
+                      onChange={(e) =>
                         setPanelModalData({
                           ...panelModalData,
-                          role: nextRole,
-                          badgeColor: isMod
-                            ? "bg-[#102E4D] text-[#FFC400] border-[#102E4D]/30"
-                            : "bg-[#FF7900] text-white border-[#FF7900]/30",
-                          topAccent: isMod
-                            ? "from-[#102E4D] via-[#001B33] to-[#FFC400]"
-                            : "from-[#FF7900] via-[#E56D00] to-[#FFC400]",
-                        });
-                      }}
+                          role: e.target.value,
+                        })
+                      }
                     />
+                  </div>
+
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                      Quick Role Presets
+                    </span>
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { label: "Moderator", frame: "left" as const },
+                        { label: "Co-Moderator", frame: "left" as const },
+                        { label: "Host", frame: "left" as const },
+                        { label: "Session Chair", frame: "left" as const },
+                        { label: "Panelist", frame: "right" as const },
+                        { label: "Keynote Panelist", frame: "right" as const },
+                        { label: "Guest Speaker", frame: "right" as const },
+                        { label: "Chief Guest", frame: "right" as const },
+                      ].map((preset) => (
+                        <button
+                          key={preset.label}
+                          type="button"
+                          onClick={() => {
+                            setPanelModalData({
+                              ...panelModalData,
+                              role: preset.label,
+                              frame: preset.frame,
+                              frameSlot: preset.frame,
+                            });
+                          }}
+                          className={`px-3 py-1.5 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                            panelModalData.role === preset.label
+                              ? preset.frame === "left"
+                                ? `${getPanelFrameColorStyle(content.panelDiscussion.leftFrameColor, "navy").pill} border-transparent shadow-xs`
+                                : `${getPanelFrameColorStyle(content.panelDiscussion.rightFrameColor, "orange").pill} border-transparent shadow-xs`
+                              : "bg-white text-slate-600 border-slate-200 hover:border-slate-300 hover:bg-slate-100"
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Optional Card / Role Color Picker */}
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-2">
+                      Card &amp; Role Color (Optional Override)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPanelModalData({
+                            ...panelModalData,
+                            color: undefined,
+                          })
+                        }
+                        className={`px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                          !panelModalData.color
+                            ? "bg-[#102E4D] text-white border-[#102E4D] shadow-xs"
+                            : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                        }`}
+                      >
+                        Match Frame
+                      </button>
+                      {PANEL_FRAME_COLOR_OPTIONS.map((opt) => {
+                        const active = panelModalData.color === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              setPanelModalData({
+                                ...panelModalData,
+                                color: opt.id,
+                              })
+                            }
+                            title={opt.label}
+                            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10.5px] font-bold border transition-all cursor-pointer ${
+                              active
+                                ? "bg-white border-[#102E4D] text-[#102E4D] shadow-xs ring-2 ring-[#102E4D]/15"
+                                : "bg-white text-slate-600 border-slate-200 hover:border-slate-300"
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/10"
+                              style={{ backgroundColor: opt.swatch }}
+                            />
+                            <span>{opt.label.split(" ")[0]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
+                {/* Designation */}
                 <div>
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
                     Designation &amp; Institution
@@ -3316,11 +3740,12 @@ export default function SummitCmsEditor({
                   />
                 </div>
 
+                {/* Profile Photo URL */}
                 <div>
                   <label className="block text-[11px] font-extrabold uppercase tracking-wider text-[#102E4D] mb-1.5">
                     Profile Photo URL
                   </label>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <input
                       type="text"
                       className={cmsInputClass}
@@ -3343,7 +3768,7 @@ export default function SummitCmsEditor({
                           );
                         })
                       }
-                      className="px-3.5 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
+                      className="px-4 py-2.5 rounded-xl bg-[#001B33] text-white text-xs font-bold hover:bg-[#102E4D] transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
                     >
                       <Upload className="w-3.5 h-3.5" />
                       <span>Upload</span>
@@ -3352,85 +3777,145 @@ export default function SummitCmsEditor({
                 </div>
               </div>
 
-              {/* Right Column: Live Card Preview (Moderator Full-Cover vs Panelist Circular) */}
-              <div className="lg:col-span-5 bg-slate-50 p-5 rounded-2xl border border-slate-200 flex flex-col justify-center">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 mb-3 block text-center">
-                  {panelModalData.role?.toLowerCase().includes("moderator")
-                    ? "Live Moderator Card Preview (Full-Cover Left Frame)"
-                    : "Live Panelist Preview (Right Panelists Main Card)"}
-                </span>
-                {panelModalData.role?.toLowerCase().includes("moderator") ? (
-                  <div className="relative rounded-2xl border-2 border-[#102E4D]/35 bg-white pt-6 pb-4 px-4 flex flex-col justify-between shadow-sm">
-                    <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-white px-3">
-                      <span className="font-serif font-extrabold text-base text-[#102E4D]">
-                        Moderator
-                      </span>
-                    </div>
-                    <div className="relative w-full h-52 rounded-xl overflow-hidden border border-[#D7F5EF] bg-[#EAF6F3]">
-                      <img
-                        src={
-                          panelModalData.image ||
-                          "/Submit/Panalist/moderator.jpg"
-                        }
-                        alt={panelModalData.name}
-                        className="w-full h-full object-cover object-top"
-                      />
-                    </div>
-                    <div className="pt-3 text-center">
-                      <h4 className="font-serif font-extrabold text-base text-[#102E4D]">
-                        {panelModalData.name || "Moderator Name"}
-                      </h4>
-                      <div className="w-8 h-0.5 bg-[#FFC400] rounded-full my-1.5 mx-auto" />
-                      <p className="text-xs font-bold text-[#234767] whitespace-pre-line">
-                        {panelModalData.designation || "Designation & Institution"}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="relative rounded-2xl border-2 border-[#102E4D]/35 bg-white pt-7 pb-5 px-4 flex flex-col items-center justify-center text-center shadow-sm">
-                    <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-white px-3">
-                      <span className="font-serif font-extrabold text-base text-[#102E4D]">
-                        Panelists
-                      </span>
-                    </div>
-                    <div className="w-28 h-28 rounded-full overflow-hidden border-2 border-[#102E4D]/15 ring-4 ring-[#EAF6F3] shadow-sm bg-[#EAF6F3] mb-3">
-                      <img
-                        src={panelModalData.image || "/anonymous-female.svg"}
-                        alt={panelModalData.name}
-                        className="w-full h-full object-cover object-top"
-                      />
-                    </div>
-                    <h4 className="font-serif font-extrabold text-base text-[#102E4D]">
-                      {panelModalData.name || "Panelist Name"}
-                    </h4>
-                    <div className="w-8 h-0.5 bg-[#FFC400] rounded-full my-1.5 mx-auto" />
-                    <p className="text-xs font-semibold text-[#234767] whitespace-pre-line">
-                      {panelModalData.designation || "Designation & Institution"}
-                    </p>
-                  </div>
-                )}
+              {/* Right Column: Spacious Live Card Preview */}
+              <div className="lg:col-span-5 bg-slate-50/90 p-5 sm:p-6 rounded-2xl border border-slate-200/90 flex flex-col self-stretch">
+                {(() => {
+                  const isLeftFrame =
+                    panelModalData.frame === "left" ||
+                    (!panelModalData.frame &&
+                      panelModalData.role?.toLowerCase().includes("moderator"));
+                  const leftPill =
+                    content.panelDiscussion.leftFrameTitle || "Moderator";
+                  const rightPill =
+                    content.panelDiscussion.rightFrameTitle || "Panelists";
+                  const frameStyle = getPanelFrameColorStyle(
+                    isLeftFrame
+                      ? content.panelDiscussion.leftFrameColor
+                      : content.panelDiscussion.rightFrameColor,
+                    isLeftFrame ? "navy" : "orange"
+                  );
+                  const memberStyle = getPanelFrameColorStyle(
+                    panelModalData.color || frameStyle.id,
+                    frameStyle.id
+                  );
+                  return (
+                    <>
+                      <div className="flex items-center justify-between gap-2 mb-6">
+                        <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
+                          Live Card Preview
+                        </span>
+                        <span
+                          className={`text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full border ${frameStyle.badge}`}
+                        >
+                          {isLeftFrame ? `Left · ${frameStyle.label}` : `Right · ${frameStyle.label}`}
+                        </span>
+                      </div>
+
+                      <div className="flex-1 flex flex-col justify-center">
+                        {isLeftFrame ? (
+                          <div
+                            className={`relative rounded-2xl border-2 ${frameStyle.border} bg-white pt-8 pb-5 px-4 sm:px-5 flex flex-col justify-between shadow-sm`}
+                          >
+                            <div
+                              className={`absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-5 py-1 rounded-full ${frameStyle.pill} text-[11px] font-serif font-extrabold uppercase tracking-widest ring-4 ring-slate-50 whitespace-nowrap shadow-xs`}
+                            >
+                              {(panelModalData.role || "").trim() || leftPill}
+                            </div>
+                            <div className="relative w-full h-56 sm:h-64 rounded-xl overflow-hidden border border-[#D7F5EF] bg-[#EAF6F3]">
+                              <img
+                                src={
+                                  panelModalData.image ||
+                                  "/Submit/Panalist/moderator.jpg"
+                                }
+                                alt={panelModalData.name || "Member"}
+                                className="w-full h-full object-cover object-top"
+                              />
+                            </div>
+                            <div className="pt-4 text-center">
+                              <h4 className="font-serif font-extrabold text-lg text-[#102E4D] leading-snug">
+                                {panelModalData.name || "Member Name"}
+                              </h4>
+                              <div
+                                className={`w-10 h-0.5 rounded-full my-2 mx-auto opacity-80 ${memberStyle.line}`}
+                              />
+                              <p className="text-xs font-semibold text-slate-600 leading-relaxed whitespace-pre-line max-w-[240px] mx-auto">
+                                {panelModalData.designation ||
+                                  "Designation & Institution"}
+                              </p>
+                            </div>
+                          </div>
+                        ) : (
+                          <div
+                            className={`relative rounded-2xl border-2 ${frameStyle.border} bg-white pt-8 pb-5 px-5 shadow-sm`}
+                          >
+                            {/* Outer Main Frame Cutout Pill (never clipped) */}
+                            <div
+                              className={`absolute -top-3.5 left-1/2 -translate-x-1/2 z-20 px-5 py-1 rounded-full ${frameStyle.pill} text-[11px] font-serif font-extrabold uppercase tracking-widest ring-4 ring-slate-50 whitespace-nowrap shadow-xs`}
+                            >
+                              {(panelModalData.role || "").trim() || rightPill}
+                            </div>
+
+                            {/* Inner Panelist Card Preview matching /event */}
+                            <div
+                              className={`relative rounded-2xl bg-[#FAFCFB] border border-[#D7F5EF] p-5 flex flex-col items-center justify-center text-center shadow-2xs overflow-hidden`}
+                            >
+                              <div
+                                className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${memberStyle.accentBar}`}
+                              />
+                              <div
+                                className={`w-28 h-28 rounded-full overflow-hidden border-[3px] ${memberStyle.portraitBorder} ring-4 ring-[#EAF6F3] shadow-sm bg-[#EAF6F3] mb-3.5 mt-1`}
+                              >
+                                <img
+                                  src={panelModalData.image || "/anonymous-female.svg"}
+                                  alt={panelModalData.name || "Member"}
+                                  className="w-full h-full object-cover object-top"
+                                />
+                              </div>
+                              <h4 className="font-serif font-extrabold text-lg text-[#102E4D] leading-snug">
+                                {panelModalData.name || "Member Name"}
+                              </h4>
+                              <div
+                                className={`w-8 h-0.5 rounded-full my-2 mx-auto ${memberStyle.line}`}
+                              />
+                              <p className="text-xs font-semibold text-slate-600 leading-relaxed whitespace-pre-line max-w-[230px] mx-auto">
+                                {panelModalData.designation ||
+                                  "Designation & Institution"}
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
             </div>
 
-            <div className="p-4 sm:p-5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setPanelModalData(null);
-                  setIsAddingPanel(false);
-                  setEditingPanelIndex(null);
-                }}
-                className="px-5 py-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-white transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSavePanelModal}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all cursor-pointer"
-              >
-                Save Panel Member
-              </button>
+            <div className="px-6 py-4 sm:px-8 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+              <p className="text-[11px] text-slate-400 hidden sm:block">
+                Changes save and publish immediately to the public{" "}
+                <code className="text-slate-600 font-semibold">/event</code> page.
+              </p>
+              <div className="flex items-center gap-3 ml-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPanelModalData(null);
+                    setIsAddingPanel(false);
+                    setEditingPanelIndex(null);
+                  }}
+                  className="px-5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSavePanelModal}
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-[#FF7900] to-[#E56D00] hover:from-[#E56D00] hover:to-[#CC5F00] text-white text-xs font-extrabold uppercase tracking-wider shadow-md hover:shadow-lg transition-all cursor-pointer"
+                >
+                  Save Panel Member
+                </button>
+              </div>
             </div>
           </div>
         </div>

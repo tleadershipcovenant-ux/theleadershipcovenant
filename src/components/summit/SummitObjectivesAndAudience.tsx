@@ -20,7 +20,10 @@ import {
   SUMMIT_CONTENT,
   type SummitObjectivesContent,
   type SummitAudienceContent,
+  type SummitSectionVisibility,
+  type SummitCustomSection,
 } from "@/content/summit";
+import SummitCustomSectionsRenderer from "@/components/summit/SummitCustomSectionsRenderer";
 
 const OBJECTIVE_ICONS = [Compass, MessageSquareText, TrendingUp];
 
@@ -86,6 +89,8 @@ const AUDIENCE_ROLES = [
 interface SummitObjectivesAndAudienceProps {
   objectives?: SummitObjectivesContent;
   audience?: SummitAudienceContent;
+  sectionVisibility?: Partial<SummitSectionVisibility>;
+  customSections?: SummitCustomSection[];
 }
 
 const AUDIENCE_ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -99,15 +104,20 @@ const AUDIENCE_ICON_MAP: Record<string, React.ComponentType<{ className?: string
 export default function SummitObjectivesAndAudience({
   objectives: propObjectives,
   audience: propAudience,
+  sectionVisibility,
+  customSections = [],
 }: SummitObjectivesAndAudienceProps = {}) {
   const objectives = propObjectives || SUMMIT_CONTENT.objectives;
   const audience = propAudience || SUMMIT_CONTENT.audience;
+  const showObjectives = sectionVisibility?.objectives !== false;
+  const showAudience = sectionVisibility?.audience !== false;
 
   return (
     <>
       {/* ────────────────────────────────────────────────────────── */}
       {/* 2. OBJECTIVES SECTION ("What this summit is for")         */}
       {/* ────────────────────────────────────────────────────────── */}
+      {showObjectives && (
       <section
         className="w-full py-9 sm:py-12 lg:py-14 relative overflow-hidden scroll-mt-20 md:scroll-mt-28"
         id="objective"
@@ -199,10 +209,17 @@ export default function SummitObjectivesAndAudience({
           </div>
         </div>
       </section>
+      )}
+
+      <SummitCustomSectionsRenderer
+        sections={customSections}
+        placement="after_objectives"
+      />
 
       {/* ────────────────────────────────────────────────────────── */}
       {/* 3. WHO SHOULD ATTEND? ("This day is built for you")        */}
       {/* ────────────────────────────────────────────────────────── */}
+      {showAudience && (
       <section
         className="w-full py-9 sm:py-12 lg:py-14 relative overflow-hidden scroll-mt-20 md:scroll-mt-28"
         id="audience"
@@ -289,6 +306,12 @@ export default function SummitObjectivesAndAudience({
           </div>
         </div>
       </section>
+      )}
+
+      <SummitCustomSectionsRenderer
+        sections={customSections}
+        placement="after_audience"
+      />
     </>
   );
 }
